@@ -48,7 +48,8 @@ def cmd_run(args) -> int:
             return 2
     state = State.load(args.state)
     runner = Runner(cfg, boards, state, log=log)
-    sent = runner.run(dry_run=args.dry_run, notifier=notifier, no_seed=args.no_seed, limit=args.limit)
+    sent = runner.run(dry_run=args.dry_run, notifier=notifier, no_seed=args.no_seed, limit=args.limit,
+                      ignore_schedule=args.all_boards)
     r = runner.report
     if args.dry_run:
         n_ids = len(cfg["mention_user_ids"])
@@ -65,7 +66,8 @@ def cmd_run(args) -> int:
         state.save(args.state)
     log("")
     log(f"Boards: {r.boards_ok} ok, {r.boards_seeded} seeded (first run, silent), {len(r.boards_gone)} gone, "
-        f"{len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious, {r.boards_skipped} skipped")
+        f"{len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious, {r.boards_skipped} skipped as gone, "
+        f"{r.boards_not_due} not due on their schedule, {len(r.boards_deferred)} deferred (out of time, due next run)")
     log(f"Postings: {r.new_matching} new matching, {r.notified} {'previewed' if args.dry_run else 'sent'}, "
         f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.skipped_location} location-filtered, {r.send_failed} send failures")
     for b, msg in r.boards_error[:40]:
@@ -111,6 +113,7 @@ def main(argv=None) -> int:
     r.add_argument("--dry-run", action="store_true", help="print notifications instead of sending; state is not saved")
     r.add_argument("--state", default=os.environ.get("JOBNOTI_STATE", "state/state.json"))
     r.add_argument("--only", help="comma-separated glob(s) on ats/board, e.g. 'greenhouse/*,lever'")
+    r.add_argument("--all-boards", action="store_true", help="fetch every board now, ignoring per-platform schedules")
     r.add_argument("--no-seed", action="store_true", help="dry-run preview: treat boards without state as already seeded")
     r.add_argument("--limit", type=int, help="dry-run preview: show only the N most recent notifications")
     r.add_argument("--show-payload", action="store_true", help="dry-run: also print the Discord JSON payload")

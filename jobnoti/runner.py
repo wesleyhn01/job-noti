@@ -11,9 +11,10 @@ from .ats import make_fetchers
 from .config import Board
 from .extract import SkillMatcher, requirements_line, salary_from_text
 from .filters import LocationFilter, TitleFilter
-from .http import BoardGone, FetchError, Http
+from .http import BoardGone, BudgetExhausted, FetchError, Http
 from .models import Job, Listing
 from .notify import Notification, NotifyError
+from .schedule import Scheduler
 from .state import State, dedupe_key, job_key
 from .textutil import html_to_text, summarize
 
@@ -35,6 +36,8 @@ class RunReport:
     boards_error: list = field(default_factory=list)
     boards_suspect: list = field(default_factory=list)
     boards_skipped: int = 0
+    boards_not_due: int = 0
+    boards_deferred: list = field(default_factory=list)
     new_matching: int = 0
     notified: int = 0
     send_failed: int = 0
@@ -44,7 +47,8 @@ class RunReport:
 
 
 def make_http(cfg: dict) -> Http:
-    return Http(per_host=cfg["per_host_concurrency"], host_groups=cfg.get("host_groups"), timeout=cfg["request_timeout"])
+    return Http(per_host=cfg["per_host_concurrency"], host_groups=cfg.get("host_groups"), pacing=cfg.get("pacing"),
+                timeout=cfg["request_timeout"])
 
 
 class Runner:
@@ -54,6 +58,9 @@ class Runner:
         self.state = state
         self.http = http or make_http(cfg)
         self.fetchers = make_fetchers(self.http, cfg)
+        for f in self.fetchers.values():
+            f.cache = state.cache
+        self.scheduler = Scheduler(cfg)
         self.log = log
         self.now = now or dates.utcnow()
         self.tz = ZoneInfo(cfg["timezone"])
@@ -83,7 +90,8 @@ class Runner:
         return c
 
     # -- main --------------------------------------------------------------------------------------
-    def run(self, dry_run: bool = False, notifier=None, no_seed: bool = False, limit: int | None = None) -> list[Notification]:
+    def run(self, dry_run: bool = False, notifier=None, no_seed: bool = False, limit: int | None = None,
+            ignore_schedule: bool = False) -> list[Notification]:
         self.no_seed = no_seed
         budget = float(self.cfg.get("run_budget_minutes") or 0)
         if budget:
@@ -92,12 +100,15 @@ class Runner:
         for b in self.boards:
             if self.state.should_skip_gone(b.key, self.now, self.cfg["gone_after_runs"], self.cfg["gone_recheck_days"]):
                 self.report.boards_skipped += 1
+            elif not ignore_schedule and not self.scheduler.is_due(b, self.state.boards.get(b.key, {}).get("last_checked"), self.now):
+                self.report.boards_not_due += 1
             else:
                 todo.append(b)
         # Least recently checked first: if the time budget runs out, the boards left over rotate
         # from run to run instead of the same ones never being fetched.
         todo.sort(key=lambda b: self.state.boards.get(b.key, {}).get("last_checked") or "")
-        self.log(f"Fetching {len(todo)} boards ({self.report.boards_skipped} skipped as gone)...")
+        self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule, "
+                 f"{self.report.boards_skipped} skipped as gone)...")
         candidates: list[Candidate] = []
         started = time.monotonic()
         with ThreadPoolExecutor(max_workers=self.cfg["workers"]) as ex:
@@ -145,6 +156,10 @@ class Runner:
     # -- per board ---------------------------------------------------------------------------------
     def _apply_listing(self, b: Board, res, no_seed: bool) -> list[Candidate]:
         st = self.state
+        if isinstance(res, BudgetExhausted):
+            # Out of time, not a board problem: nothing recorded, so it is still due next run.
+            self.report.boards_deferred.append(b)
+            return []
         if isinstance(res, BoardGone):
             st.record_error(b.key, "gone", str(res), self.now)
             self.report.boards_gone.append((b, str(res)))

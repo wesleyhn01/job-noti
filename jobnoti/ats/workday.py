@@ -48,7 +48,22 @@ def parse_robots(text: str) -> list[str]:
 class Workday(Fetcher):
     name = "workday"
 
-    def _sites(self, host: str) -> list[str]:
+    SITES_TTL_DAYS = 7
+
+    def _sites(self, host: str, refresh: bool = False) -> tuple[list[str], bool]:
+        """Career sites from robots.txt, cached in state for a week (saves one request per tenant).
+        Returns (sites, from_cache)."""
+        key = f"workday-sites:{host}"
+        hit = self.cache.get(key)
+        if hit and not refresh:
+            age = dates.age_days(hit.get("at"), dates.utcnow())
+            if age is not None and age < self.SITES_TTL_DAYS and hit.get("sites"):
+                return list(hit["sites"]), True
+        sites = self._discover(host)
+        self.cache[key] = {"sites": sites, "at": dates.iso(dates.utcnow())}
+        return sites, False
+
+    def _discover(self, host: str) -> list[str]:
         resp = self.http.get(f"https://{host}/robots.txt", ok_statuses=(500, 422))
         if resp.status_code in (404, 410, 422, 500):
             raise BoardGone(f"workday: robots.txt HTTP {resp.status_code} (unknown tenant)")
@@ -78,9 +93,22 @@ class Workday(Fetcher):
         host, _, pinned = board.partition("/")
         host = host.lower()
         tenant = host.split(".")[0]
-        sites = [pinned] if pinned else self._sites(host)
-        # Early stop (off by default): Workday lists roughly newest-first but not strictly, so it is
-        # only safe with a margin of several consecutive all-old pages. See README.
+        if pinned:
+            sites, cached = [pinned], False
+        else:
+            sites, cached = self._sites(host)
+        try:
+            return self._list_sites(host, tenant, sites, cutoff_days)
+        except FetchError as e:
+            if not cached or "no career site answered" not in str(e):
+                raise
+            # A cached site list went stale (site renamed): rediscover once.
+            sites, _ = self._sites(host, refresh=True)
+            return self._list_sites(host, tenant, sites, cutoff_days)
+
+    def _list_sites(self, host, tenant, sites, cutoff_days):
+        # Early stop: Workday lists roughly newest-first but not strictly, so it is only safe with a
+        # margin of several consecutive all-old pages. See README.
         stop_after = int(self.cfg.get("workday_early_stop_pages") or 0)
         jobs: dict[str, Job] = {}
         complete, found_site = True, False

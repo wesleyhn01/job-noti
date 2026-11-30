@@ -41,6 +41,9 @@ class Fetcher:
     def __init__(self, http, cfg: dict | None = None):
         self.http = http
         self.cfg = cfg or {}
+        # Discovery results that rarely change (Workday sites, Eightfold domains). The runner points
+        # this at the saved state so they survive between runs; `check` starts empty.
+        self.cache: dict = {}
 
     def list_jobs(self, board: str, cutoff_days: int | None = None) -> Listing:  # pragma: no cover
         raise NotImplementedError

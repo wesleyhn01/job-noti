@@ -5,7 +5,8 @@
   "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, last_checked}},
   "seen":   {"greenhouse/discord": {"<job id>": "<last seen date>"}},   # every listed id, for new-posting detection
   "jobs":   {"greenhouse/discord#<job id>": {first_seen, posted_at, title, company, location, url, category, status, notified_at}},
-  "recent": {"<company|title|location>": "<notified at>"}               # 7-day duplicate window
+  "recent": {"<company|title|location>": "<notified at>"},              # 7-day duplicate window
+  "cache":  {"workday-sites:<host>": {sites, at}, "eightfold-domain:<board>": {domain, at}}
 }
 
 `jobs` holds only title-matching postings found after a board was seeded. `first_seen` is written once.
@@ -42,6 +43,7 @@ class State:
         self.seen: dict = data.get("seen", {})
         self.jobs: dict = data.get("jobs", {})
         self.recent: dict = data.get("recent", {})
+        self.cache: dict = data.get("cache", {})  # fetcher discovery results (Workday sites, Eightfold domains)
 
     # -- io --------------------------------------------------------------------------------------
     @classmethod
@@ -54,7 +56,7 @@ class State:
 
     def to_dict(self) -> dict:
         return {"version": VERSION, "updated_at": dates.iso(dates.utcnow()), "boards": self.boards,
-                "seen": self.seen, "jobs": self.jobs, "recent": self.recent}
+                "seen": self.seen, "jobs": self.jobs, "recent": self.recent, "cache": self.cache}
 
     def save(self, path: str) -> None:
         d = os.path.dirname(os.path.abspath(path))

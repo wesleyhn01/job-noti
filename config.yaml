@@ -144,21 +144,36 @@ skills:
   - ServiceNow
   - VMware
 
+# --- Polling schedule ---------------------------------------------------------------------
+# The workflow runs hourly. Boards of the platforms listed under a schedule are fetched only at the
+# first run after each of its times (in `timezone` above, so 9 AM / 5 PM Eastern, EST or EDT).
+# These platforms rate-limit or block heavy clients, so they are read twice a day instead of 24x.
+# A single board can override this in companies.yaml with `schedule: every_run` or
+# `schedule: twice_daily`. `python -m jobnoti run --all-boards` ignores schedules for one run.
+schedules:
+  twice_daily:
+    times: ["09:00", "17:00"]
+    platforms: [workday, eightfold, workable]
+
 # --- Fetching ---------------------------------------------------------------------------------
 workers: 16                 # boards fetched in parallel
 per_host_concurrency: 4     # max requests in flight per host
 host_groups:                # hosts that share one rate limit: max in flight across the whole group
-  myworkdayjobs.com: 3
+  myworkdayjobs.com: 2
   eightfold.ai: 1
-  workable.com: 2
+  workable.com: 1
+pacing:                     # minimum seconds between requests to a group (stay under its rate limit)
+  myworkdayjobs.com: 0.5
+  eightfold.ai: 1.5
+  workable.com: 3
 request_timeout: 30
 run_budget_minutes: 45      # stop starting new requests after this (GitHub job timeout is 55)
 gone_after_runs: 3          # a board answering 404 this many runs in a row is retried only weekly
 gone_recheck_days: 7
 # Workday lists postings newest-first, but not strictly (a sample of Cisco's listing had 7 out-of-order
 # steps in 440 postings). N > 0 = stop paging a site after N consecutive pages (20 postings each) whose
-# postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per run for the
-# 430 Workday boards, which Workday's rate limits do not allow within an hour.
+# postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per poll for the
+# 430 Workday boards, about 80 minutes at the 0.5 s pacing above (spread over two hourly runs).
 workday_early_stop_pages: 3
 # Eightfold boards whose careers page does not reveal the company domain: {board: domain}
 eightfold_domains: {}

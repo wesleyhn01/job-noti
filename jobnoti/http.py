@@ -29,6 +29,10 @@ class Blocked(FetchError):
     """The site answered with a bot challenge or an IP block."""
 
 
+class BudgetExhausted(FetchError):
+    """The run's time budget ran out before this board was read: it stays due for the next run."""
+
+
 class BoardGone(Exception):
     """The board does not exist any more (HTTP 404/410 on the listing, or the platform's own 'no such board')."""
 
@@ -59,6 +63,7 @@ class Http:
         self,
         per_host: int = 4,
         host_groups: dict[str, int] | None = None,
+        pacing: dict[str, float] | None = None,
         timeout: float = 30.0,
         retries: int = 4,
         max_backoff: float = 60.0,
@@ -67,6 +72,10 @@ class Http:
     ):
         self.per_host = max(1, int(per_host))
         self.host_groups = {k.lower(): max(1, int(v)) for k, v in (host_groups or {}).items()}
+        # Minimum seconds between request starts per host group (staying under a site's rate limit
+        # avoids 429s and the IP blocks that follow them).
+        self.pacing = {k.lower(): float(v) for k, v in (pacing or {}).items() if float(v) > 0}
+        self._next_start: dict[str, float] = {}
         self.timeout = timeout
         self.retries = retries
         self.max_backoff = max_backoff
@@ -95,10 +104,21 @@ class Http:
         for s in sems:
             s.acquire()
         try:
+            self._pace(host)
             yield
         finally:
             for s in reversed(sems):
                 s.release()
+
+    def _pace(self, host: str) -> None:
+        for suffix, gap in self.pacing.items():
+            if host == suffix or host.endswith("." + suffix):
+                with self._lock:
+                    now = time.monotonic()
+                    start = max(now, self._next_start.get(suffix, 0.0))
+                    self._next_start[suffix] = start + gap
+                if start > now:
+                    self._sleep(start - now)
 
     @property
     def session(self) -> requests.Session:
@@ -123,7 +143,7 @@ class Http:
         attempt = 0
         while True:
             if self.deadline is not None and time.monotonic() > self.deadline:
-                raise FetchError("run time budget used up")
+                raise BudgetExhausted("run time budget used up")
             try:
                 with self._slot(host):
                     self.stats["requests"] += 1

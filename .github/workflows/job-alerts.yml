@@ -10,6 +10,10 @@ on:
         type: choice
         options: [run, dry-run, check]
         default: run
+      all_boards:
+        description: "Fetch every board now, ignoring the twice-daily schedule of Workday/Eightfold/Workable"
+        type: boolean
+        default: false
 
 # One run at a time: a new run waits for the previous one instead of overlapping it.
 concurrency:
@@ -21,10 +25,13 @@ permissions:
 
 jobs:
   alerts:
-    runs-on: ubuntu-latest
+    # Set the repository variable RUNNER_LABEL (e.g. "self-hosted") to run on your own machine, whose
+    # IP Workday's Cloudflare does not block the way it blocks GitHub-hosted runners.
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 55
     env:
       COMMAND: ${{ github.event.inputs.command || 'run' }}
+      ALL_BOARDS: ${{ github.event.inputs.all_boards == 'true' && '--all-boards' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -66,8 +73,8 @@ jobs:
           DISCORD_USER_IDS: ${{ secrets.DISCORD_USER_IDS }}
         run: |
           case "$COMMAND" in
-            run)     python -m jobnoti run --state state/state.json ;;
-            dry-run) python -m jobnoti run --dry-run --state state/state.json ;;
+            run)     python -m jobnoti run $ALL_BOARDS --state state/state.json ;;
+            dry-run) python -m jobnoti run --dry-run $ALL_BOARDS --state state/state.json ;;
             check)   python -m jobnoti check --report check-report.txt --json check-report.json
                      { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac

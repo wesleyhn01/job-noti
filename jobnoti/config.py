@@ -16,7 +16,9 @@ DEFAULTS = {
     "seen_retention_days": 30,
     "workers": 16,
     "per_host_concurrency": 4,
-    "host_groups": {"myworkdayjobs.com": 3, "eightfold.ai": 1, "workable.com": 2},
+    "host_groups": {"myworkdayjobs.com": 2, "eightfold.ai": 1, "workable.com": 1},
+    "pacing": {"myworkdayjobs.com": 0.5, "eightfold.ai": 1.5, "workable.com": 3.0},
+    "schedules": {},
     "request_timeout": 30,
     "run_budget_minutes": 45,
     "gone_after_runs": 3,
@@ -42,6 +44,7 @@ class Board:
     board: str
     sector: str = ""
     subsector: str = ""
+    schedule: str | None = None  # name from config.yaml `schedules`, or "every_run"; None = platform default
 
     @property
     def key(self) -> str:
@@ -76,7 +79,8 @@ def load_companies(path: str) -> list[Board]:
             if not isinstance(it, dict) or it.get("enabled") is False:
                 continue
             ats, board = parse_entry(it["board"])
-            out.append(Board(company=str(it.get("company") or board), ats=ats, board=board, sector=sector, subsector=subsector))
+            out.append(Board(company=str(it.get("company") or board), ats=ats, board=board, sector=sector,
+                             subsector=subsector, schedule=it.get("schedule")))
 
     if isinstance(data, list):
         add(data)

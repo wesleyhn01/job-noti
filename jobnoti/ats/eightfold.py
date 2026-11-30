@@ -30,24 +30,22 @@ _DOMAIN_RES = [
 class Eightfold(Fetcher):
     name = "eightfold"
 
-    def __init__(self, http, cfg=None):
-        super().__init__(http, cfg)
-        self._domains: dict[str, str] = {}
-
     def _domain(self, board: str) -> str:
-        if board in self._domains:
-            return self._domains[board]
+        """Company domain: config override, else cached in state, else scraped from the careers page."""
         override = (self.cfg.get("eightfold_domains") or {}).get(board)
         if override:
-            self._domains[board] = override
             return override
+        key = f"eightfold-domain:{board}"
+        hit = self.cache.get(key)
+        if hit and hit.get("domain"):
+            return hit["domain"]
         resp = self.http.get(f"https://{board}.eightfold.ai/careers", headers={"Accept": "text/html"})
         if resp.status_code in (404, 410):
             raise BoardGone("eightfold: /careers HTTP 404")
         for rx in _DOMAIN_RES:
             m = rx.search(resp.text)
             if m:
-                self._domains[board] = m.group(1)
+                self.cache[key] = {"domain": m.group(1), "at": dates.iso(dates.utcnow())}
                 return m.group(1)
         raise FetchError("eightfold: company domain not found on the careers page (set eightfold_domains in config.yaml)")
 

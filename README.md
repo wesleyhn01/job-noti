@@ -47,6 +47,47 @@ commit that is replaced on each run. Without `DISCORD_WEBHOOK_URL` it skips with
 leaves the state alone. Secrets are only read from the environment and never printed: error
 messages never include the webhook URL, and `--dry-run` shows mentions as `@user1 @user2`.
 
+## Polling schedule
+
+| Boards | When they are read |
+|---|---|
+| Workday (430), Eightfold (22), Workable (6) | twice a day: the first run after **9:00 AM** and after **5:00 PM** Eastern (EST/EDT) |
+| everything else (453 boards) | every hourly run |
+
+These three platforms rate-limit or block clients that poll them often, so reading them twice a day
+instead of 24 times cuts their traffic by about 90%. With the hourly cron at :17 they are normally read
+at 9:17 AM and 5:17 PM. The rule is "not read since the latest 9:00 / 17:00", which means:
+
+- a run GitHub delays or skips is caught up by the next one;
+- a board the run ran out of time for (45-minute budget) is not marked read, so the next hourly run
+  continues where it stopped;
+- a board never read before is read straight away (to seed it).
+
+Change the times or platforms under `schedules` in `config.yaml`. One board can be moved with
+`schedule: every_run` or `schedule: twice_daily` on its `companies.yaml` entry. To read everything
+now, use **Run workflow** with *all_boards* ticked, or `run --all-boards` locally.
+
+Further measures for those platforms:
+
+- **Pacing:** a minimum gap between requests to each platform (`pacing`: Workday 0.5 s, Eightfold
+  1.5 s, Workable 3 s), plus at most 2 / 1 / 1 requests in flight. The bot stays under their limits
+  instead of hitting a 429 and backing off.
+- **Discovery is cached in the state:** Workday career-site names (a robots.txt request per tenant,
+  refreshed weekly or when a site stops answering) and Eightfold company domains. That saves
+  ~430 requests per Workday poll.
+- **Your own runner:** Workday's Cloudflare challenges most requests from GitHub's data-center IPs.
+  If `check` on GitHub shows Workday boards as `blocked`, run the workflow on a machine you own,
+  whose home or office IP is treated like a normal visitor's:
+  1. **Settings → Actions → Runners → New self-hosted runner** and follow the commands on that page
+     on the machine (Linux, macOS or Windows, with Python 3.12, or let `setup-python` install it).
+     Run it as a service so it survives reboots (`sudo ./svc.sh install && sudo ./svc.sh start` on Linux).
+  2. **Settings → Secrets and variables → Actions → Variables → New repository variable**:
+     `RUNNER_LABEL` = `self-hosted`. The workflow then runs there; delete the variable to go back.
+
+  A self-hosted runner on a **public** repository can be made to run code from other people's pull
+  requests. Keep the repository private if you add one, or leave *Require approval for all outside
+  collaborators* on (Settings → Actions → General).
+
 ## Running locally
 
 ```bash
@@ -59,6 +100,10 @@ python -m jobnoti check                                  # test every board, rep
 
 ```bash
 python -m jobnoti run --dry-run                          # print notifications instead of sending; state not saved
+```
+
+```bash
+python -m jobnoti run --dry-run --all-boards             # same, ignoring the twice-daily schedule
 ```
 
 ```bash
@@ -111,7 +156,8 @@ python -m jobnoti gen-companies                          # rebuild companies.yam
 ## Fetching
 
 Each board is one task in a thread pool; requests to the same host are capped at 4 in flight, with
-lower caps for host groups that share one rate limit (all Workday tenants, Eightfold). 429 and 5xx
+lower caps and a minimum gap between requests for host groups that share one rate limit (all Workday
+tenants, Eightfold, Workable). 429 and 5xx
 are retried with `Retry-After` or exponential backoff; Cloudflare challenges are not retried.
 
 | Platform | Boards | Listing endpoint | Details for matches |
@@ -145,18 +191,22 @@ stops at the age cutoff.
 - **Workday (430 boards) is the fragile part.** All tenants share one Cloudflare zone that rate-limits
   per client IP (HTTP 429 after a handful of quick requests) and, after sustained traffic, answers
   with a Cloudflare challenge. job-board-aggregator reports that since 2026-11-16 Workday challenges
-  most requests from GitHub-hosted runners. Challenges are reported as `blocked` (never as closed
-  jobs) and boards are fetched least-recently-checked first, so a budget cut rotates between runs.
-  If `check` on GitHub shows most Workday boards `blocked`, run the workflow on a self-hosted runner
-  (`runs-on: self-hosted`) on a home machine or VPS.
+  most requests from GitHub-hosted runners. Twice-daily polling and pacing reduce the traffic but do
+  not change the runner's IP: if GitHub's runners stay blocked, use your own runner (see *Polling
+  schedule*). Challenges are reported as `blocked`, never as closed jobs, and the board is tried again
+  at the next 9 AM / 5 PM slot.
 - **Workday paging stops early.** Its listing is newest-first but not strictly (a sample of Cisco's
   listing had 7 out-of-order steps in 440 postings), and reading every page is ~9,300 requests per
-  run. Each site stops after 3 consecutive pages whose postings are all older than 15 days
-  (`workday_early_stop_pages`; 0 reads everything). A new posting listed behind 60 older ones would be
-  missed; this order was sampled, not proven.
-- **Eightfold** rate-limits hard (10 postings per request); boards share a cap of 1 request in flight.
+  poll. Each site stops after 3 consecutive pages whose postings are all older than 15 days
+  (`workday_early_stop_pages`; 0 reads everything, about 80 minutes at the configured pacing, which
+  the out-of-time carry-over spreads across two hourly runs). A new posting listed behind 60 older
+  ones would be missed; this order was sampled, not proven.
+- **Twice-daily platforms alert later:** a Workday, Eightfold or Workable posting can reach Discord up
+  to ~8 hours (daytime) or ~16 hours (overnight) after it goes up. All boards still use the same
+  14-day age limit, so nothing is skipped for arriving late.
+- **Eightfold** rate-limits hard (10 postings per request).
 - **Workable** blocks an IP that requests too many unknown accounts ("Access is temporarily
-  blocked", 429); reported as `blocked`.
+  blocked", 429); reported as `blocked`, retried at the next slot.
 - **Comeet** has no publish date (first seen is used), and needs the company uid: the two CSV
   companies' uids come from open-jobs' map; others need `comeet/<name>/<uid>`.
 - **GitHub schedules** can start late or skip runs under load, and GitHub disables scheduled
