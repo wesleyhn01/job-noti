@@ -14,7 +14,8 @@ from jobnoti.state import State
 from helpers import FakeHttp, fixture_json
 
 ET = ZoneInfo("America/New_York")
-CFG = load_config("config.yaml")
+# Fixed 9 AM / 5 PM schedule so these tests do not depend on the times chosen in config.yaml.
+CFG = {**load_config("config.yaml"), "schedules": {"twice_daily": {"times": ["09:00", "17:00"], "platforms": ["workday", "eightfold", "workable"]}}}
 T = dates.to_datetime
 
 
@@ -125,6 +126,56 @@ class RunnerScheduleTest(unittest.TestCase):
         self.assertEqual(state.boards["workday/cap"]["last_checked"], "2026-11-30T22:17:00Z")  # untouched
         self.assertNotIn("fail_streak", state.boards["workday/cap"])
         self.assertTrue(Scheduler(CFG).is_due(Board("x", "workday", "cap"), state.boards["workday/cap"]["last_checked"], T("2026-12-01T15:17:00Z")))
+
+
+class GapCoverageTest(unittest.TestCase):
+    """Each twice-daily read reports everything that appeared since the previous read, whatever its time."""
+
+    def test_postings_between_reads_all_reported_at_next_read(self):
+        listing = {"cap": [1]}
+
+        class Growing(Fetcher):
+            def __init__(self):
+                super().__init__(None)
+                self.calls = []
+
+            def list_jobs(self, board, cutoff_days=None):
+                self.calls.append(board)
+                return Listing([Job(id=str(i), title=t, url=f"https://x/{i}", posted_at=p) for i, t, p in listing["cap"]])
+
+        class Sink:
+            def __init__(self):
+                self.sent = []
+
+            def send(self, n):
+                self.sent.append(n)
+
+        wd = Growing()
+        boards = [Board("Capital One", "workday", "cap")]
+        state = State()
+        listing["cap"] = [(1, "Software Engineer", "2026-11-30")]
+        sink = Sink()
+        sent_at = {}
+        # (UTC time a posting appears, title): 5:40 PM, 11 PM, 3 AM, 8:59 AM EST, then 9:30 AM (after the 9:17 read)
+        arrivals = [("2026-11-30T22:40:00Z", "Data Engineer"), ("2026-12-01T04:00:00Z", "SOC Analyst"),
+                    ("2026-12-01T08:00:00Z", "Network Engineer"), ("2026-12-01T13:59:00Z", "Site Reliability Engineer"),
+                    ("2026-12-01T14:30:00Z", "Help Desk Technician")]
+        runs = [f"2026-11-30T{h:02d}:17:00Z" for h in range(22, 24)] + [f"2026-12-01T{h:02d}:17:00Z" for h in range(0, 23)]
+        for run_at in runs:
+            for i, (t, title) in enumerate(arrivals):
+                if T(t) <= T(run_at) and all(j[1] != title for j in listing["cap"]):
+                    listing["cap"].append((10 + i, title, t))
+            before = len(sink.sent)
+            r = Runner({**CFG, "run_budget_minutes": 0}, boards, state, http=object(), log=lambda m: None, now=T(run_at))
+            r.fetchers = {"workday": wd}
+            r.run(notifier=sink)
+            for n in sink.sent[before:]:
+                sent_at[n.title] = T(run_at).astimezone(ET).strftime("%m-%d %H:%M")
+        self.assertEqual(sent_at, {
+            "Data Engineer": "12-01 09:17", "SOC Analyst": "12-01 09:17", "Network Engineer": "12-01 09:17",
+            "Site Reliability Engineer": "12-01 09:17", "Help Desk Technician": "12-01 17:17",
+        })
+        self.assertEqual(len(wd.calls), 3)  # 5:17 PM (seed), 9:17 AM, 5:17 PM
 
 
 class PacingTest(unittest.TestCase):

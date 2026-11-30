@@ -1,7 +1,7 @@
 """Per-platform polling schedules.
 
 The workflow runs hourly. A board on a schedule (config.yaml `schedules`) is fetched only when it has
-not been read since the latest scheduled time, e.g. 09:00 and 17:00 in `timezone`. So it is picked up
+not been read since the latest scheduled time, e.g. 13:00 and 20:00 in `timezone`. So it is picked up
 by the first run after each slot. This stays right across daylight-saving changes and when GitHub
 delays or skips a run, and a board the run had no time for is still due on the next run.
 """

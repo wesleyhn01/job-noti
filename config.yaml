@@ -146,13 +146,17 @@ skills:
 
 # --- Polling schedule ---------------------------------------------------------------------
 # The workflow runs hourly. Boards of the platforms listed under a schedule are fetched only at the
-# first run after each of its times (in `timezone` above, so 9 AM / 5 PM Eastern, EST or EDT).
+# first run after each of its times (in `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT).
 # These platforms rate-limit or block heavy clients, so they are read twice a day instead of 24x.
+# Each read reports everything that appeared since the previous read (postings are found by id,
+# not by time window). 13:00 + 20:00 gave about the shortest wait from posting to alert for 4,940
+# title-matching postings (last 60 days, 305 companies, Nov 2026): postings go live mostly
+# 10 AM-7 PM Eastern, peaking noon-4 PM. See README, "Polling schedule".
 # A single board can override this in companies.yaml with `schedule: every_run` or
 # `schedule: twice_daily`. `python -m jobnoti run --all-boards` ignores schedules for one run.
 schedules:
   twice_daily:
-    times: ["09:00", "17:00"]
+    times: ["13:00", "20:00"]
     platforms: [workday, eightfold, workable]
 
 # --- Fetching ---------------------------------------------------------------------------------
