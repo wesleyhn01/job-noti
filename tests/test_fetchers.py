@@ -14,18 +14,50 @@ def fetchers(routes, **cfg):
 
 
 class GreenhouseTest(unittest.TestCase):
-    def test_listing(self):
-        f, http = fetchers([("GET", r"boards-api\.greenhouse\.io/v1/boards/discord/jobs\?content=true&pay_transparency=true", fixture_json("greenhouse_discord.json"))])
-        jobs = {j.id: j for j in f["greenhouse"].list_jobs("discord").jobs}
+    def routes(self, listing_status=200, etag='W/"abc"'):
+        return [
+            ("GET", r"/v1/boards/discord/jobs/8942144002\?pay_transparency=true", fixture_json("greenhouse_discord_detail.json")),
+            ("GET", r"boards-api\.greenhouse\.io/v1/boards/discord/jobs$",
+             (listing_status, fixture_json("greenhouse_discord.json") if listing_status == 200 else "", {"ETag": etag})),
+        ]
+
+    def test_light_listing_then_detail(self):
+        f, http = fetchers(self.routes())
+        gh = f["greenhouse"]
+        jobs = {j.id: j for j in gh.list_jobs("discord").jobs}
         self.assertEqual(len(jobs), 3)
         de = jobs["8942144002"]
         self.assertEqual(de.title, "Data Engineer")
         self.assertEqual(de.posted_at, "2026-11-26T01:13:44Z")  # first_published -05:00 -> UTC
-        self.assertTrue(de.url.startswith("https://job-boards.greenhouse.io/discord/jobs/"))
-        self.assertIn("<", de.description_html)  # entity-escaped content was decoded
-        self.assertNotIn("&lt;", de.description_html)
-        self.assertRegex(de.salary, r"^\$\d+k–\$\d+k/yr$")
-        self.assertFalse(de.needs_detail)
+        self.assertEqual(de.location, "San Francisco Bay Area")
+        self.assertTrue(de.needs_detail)
+        self.assertIsNone(de.description_html)  # listing fetched without content
+        gh.detail("discord", de)
+        self.assertNotIn("&lt;", de.description_html)  # entity-escaped content decoded
+        self.assertRegex(de.salary.text(), r"^\$\d+k–\$\d+k/yr$")
+        self.assertNotIn("content=true", http.fake.calls[0][1])
+
+    def test_unchanged_listing_uses_etag(self):
+        f, http = fetchers(self.routes())
+        gh = f["greenhouse"]
+        gh.conditional = True
+        gh.list_jobs("discord")
+        self.assertEqual(gh.cache["etag:greenhouse/discord"]["etag"], 'W/"abc"')
+        f2, http2 = fetchers(self.routes(listing_status=304))
+        gh2 = f2["greenhouse"]
+        gh2.cache, gh2.conditional = gh.cache, True
+        listing = gh2.list_jobs("discord")
+        self.assertTrue(listing.unchanged)
+        self.assertEqual(listing.jobs, [])
+
+    def test_etag_sent_only_when_conditional(self):
+        cache = {"etag:greenhouse/discord": {"etag": 'W/"abc"', "url": "https://boards-api.greenhouse.io/v1/boards/discord/jobs"}}
+        for conditional in (False, True):
+            f, http = fetchers(self.routes())
+            gh = f["greenhouse"]
+            gh.cache, gh.conditional = dict(cache), conditional  # preview and check run unconditional
+            gh.list_jobs("discord")
+            self.assertEqual("If-None-Match" in http.fake.sent_headers[0], conditional)
 
     def test_404_is_gone(self):
         f, _ = fetchers([("GET", r"greenhouse", (404, {"status": 404, "error": "Job not found"}))])
@@ -45,10 +77,11 @@ class LeverTest(unittest.TestCase):
         jobs = f["lever"].list_jobs("spotify").jobs
         self.assertEqual(len(jobs), 2)
         acc = jobs[0]
-        self.assertEqual(acc.salary, "$75.6k–$94.6k/yr")
+        self.assertEqual(acc.salary.text(), "$75.6k–$94.6k/yr")
         self.assertEqual(acc.posted_at, "2026-11-13T10:27:28Z")  # createdAt 1794565648197 ms
         self.assertIn("<h3>", acc.description_html)  # lists stitched in
         self.assertIsNone(jobs[1].salary)
+        self.assertEqual((acc.workplace, jobs[1].workplace), ("hybrid", "onsite"))
 
     def test_document_not_found(self):
         f, _ = fetchers([("GET", r"lever", {"ok": False, "error": "Document not found"})])
@@ -60,7 +93,8 @@ class AshbyTest(unittest.TestCase):
     def test_listing_with_compensation(self):
         f, _ = fetchers([("GET", r"api\.ashbyhq\.com/posting-api/job-board/cognition\?includeCompensation=true", fixture_json("ashby_cognition.json"))])
         jobs = {j.title: j for j in f["ashby"].list_jobs("cognition").jobs}
-        self.assertEqual(jobs["Applied AI Engineer"].salary, "$180k–$225k/yr")
+        self.assertEqual(jobs["Applied AI Engineer"].salary.text(), "$180k–$225k/yr")
+        self.assertEqual(jobs["Applied AI Engineer"].workplace, "onsite")
         self.assertEqual(jobs["Network Engineer"].posted_at, "2026-09-16T00:16:06Z")
         self.assertIsNone(jobs["Network Engineer"].salary)
 
@@ -94,12 +128,65 @@ class WorkableTest(unittest.TestCase):
         f, _ = fetchers([("GET", r"apply\.workable\.com/api/v1/widget/accounts/example\?details=true", fixture_json("workable_SYNTHETIC.json"))])
         j = f["workable"].list_jobs("example").jobs[0]
         self.assertEqual((j.id, j.posted_at), ("A1B2C3D4E5", "2026-11-27"))
-        self.assertEqual(j.location, "New York, New York, United States (Remote)")
+        self.assertEqual(j.location, "New York, New York, United States")
+        self.assertEqual(j.workplace, "remote")
 
     def test_ip_block_is_reported_without_retrying(self):
         f, http = fetchers([("GET", r"workable", (429, "Too many requests for resources that do not exist (404). Access is temporarily blocked."))])
         with self.assertRaises(Blocked):
             f["workable"].list_jobs("huggingface")
+        self.assertEqual(len(http.fake.calls), 1)
+
+
+def _lever_page(start, n):
+    return [{"id": f"id{start + i}", "text": f"Software Engineer {start + i}", "hostedUrl": f"https://jobs.lever.co/x/{start + i}",
+             "createdAt": 1796000000000, "categories": {"location": "Remote"}} for i in range(n)]
+
+
+class PagedEtagTest(unittest.TestCase):
+    def test_lever_skips_unchanged_pages(self):
+        pages = {0: _lever_page(0, 100), 1: _lever_page(100, 100), 2: _lever_page(200, 7)}
+        routes = [("GET", rf"skip={k * 100}&", (200, v, {"ETag": f'"p{k}"'})) for k, v in pages.items()]
+        f, http = fetchers(routes)
+        lv = f["lever"]
+        lv.conditional = True
+        self.assertEqual(len(lv.list_jobs("x").jobs), 207)
+        # next run: pages 0 and 2 unchanged, page 1 changed
+        routes = [("GET", r"skip=0&", (304, "")), ("GET", r"skip=100&", (200, _lever_page(100, 100), {"ETag": '"p1b"'})),
+                  ("GET", r"skip=200&", (304, ""))]
+        f2, http2 = fetchers(routes)
+        lv2 = f2["lever"]
+        lv2.cache, lv2.conditional = lv.cache, True
+        listing = lv2.list_jobs("x")
+        self.assertEqual(len(listing.jobs), 100)  # only the changed page is parsed
+        self.assertFalse(listing.complete)  # ids on skipped pages were not listed: no pruning
+        self.assertEqual(len(http2.fake.calls), 3)
+        # all pages unchanged: the board is unchanged
+        f3, _ = fetchers([("GET", r"lever", (304, ""))])
+        lv3 = f3["lever"]
+        lv3.cache, lv3.conditional = lv2.cache, True
+        self.assertTrue(lv3.list_jobs("x").unchanged)
+
+    def _sr_page(self, ids, released="2026-11-30T10:00:00Z", total=300):
+        return {"offset": 0, "limit": 100, "totalFound": total,
+                "content": [{"id": str(i), "name": "Software Engineer", "releasedDate": released, "location": {}} for i in ids]}
+
+    def test_smartrecruiters_stops_at_known_postings(self):
+        routes = [("GET", r"offset=0", self._sr_page(range(0, 100))), ("GET", r"offset=100", self._sr_page(range(100, 200))),
+                  ("GET", r"offset=200", self._sr_page(range(200, 300)))]
+        f, http = fetchers(routes)
+        listing = f["smartrecruiters"].list_jobs("Co", known={str(i) for i in range(5, 300)})
+        self.assertEqual(len(http.fake.calls), 2)  # page 2 is all known: stop
+        self.assertFalse(listing.complete)
+        f, http = fetchers(routes)
+        self.assertEqual(len(f["smartrecruiters"].list_jobs("Co").jobs), 300)  # first read: everything
+
+    def test_smartrecruiters_unchanged_first_page_means_nothing_new(self):
+        f, http = fetchers([("GET", r"offset=0", (304, ""))])
+        sr = f["smartrecruiters"]
+        sr.conditional = True
+        sr.cache = {"etag:smartrecruiters/Co": {"etag": '"a"', "url": "https://api.smartrecruiters.com/v1/companies/Co/postings?limit=100&offset=0"}}
+        self.assertTrue(sr.list_jobs("Co").unchanged)
         self.assertEqual(len(http.fake.calls), 1)
 
 
@@ -140,6 +227,16 @@ class WorkdayTest(unittest.TestCase):
         self.assertFalse(listing.complete)  # absent ids must not be read as closed
         self.assertEqual(len(listing.jobs), 100)
         self.assertEqual(sum(1 for m, _ in http.fake.calls if m == "POST"), 5)
+
+    def test_stops_after_two_pages_of_known_postings(self):
+        def page(offset):
+            return {"total": 400, "jobPostings": [{"title": "Software Engineer", "externalPath": f"/job/X/SE_{offset + i}",
+                                                   "postedOn": "Posted Today"} for i in range(20)]}
+        f, http = fetchers([("GET", r"robots\.txt", "User-agent: *\nAllow: /Site/"), ("POST", r"/jobs$", [page(o) for o in range(0, 400, 20)])])
+        known = {f"/job/X/SE_{i}" for i in range(3, 400)}
+        listing = f["workday"].list_jobs("x.wd1.myworkdayjobs.com", cutoff_days=14, known=known)
+        self.assertEqual(sum(1 for m, _ in http.fake.calls if m == "POST"), 3)  # page 1 has new ids; 2 and 3 are all known
+        self.assertEqual({j.id for j in listing.jobs if j.id not in known}, {"/job/X/SE_0", "/job/X/SE_1", "/job/X/SE_2"})
 
     def test_unknown_tenant_is_gone(self):
         f, _ = fetchers([("GET", r"robots\.txt", (500, "error"))])

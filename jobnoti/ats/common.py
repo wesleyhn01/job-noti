@@ -6,7 +6,7 @@ import json
 import re
 
 from .. import dates
-from ..extract import format_salary
+from ..extract import make_salary
 
 PLACEHOLDERS = {"unavailable", "n/a", "na", "null", "none", "-", "tbd"}
 _LD_RE = re.compile(r"<script[^>]*type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", re.S | re.I)
@@ -40,8 +40,8 @@ def find_job_posting(page_html: str) -> dict | None:
     return None
 
 
-def jsonld_salary(ld: dict) -> str | None:
-    """schema.org baseSalary MonetaryAmount -> '$120k–$150k/yr'."""
+def jsonld_salary(ld: dict):
+    """schema.org baseSalary MonetaryAmount -> Salary."""
     bs = ld.get("baseSalary") or ld.get("estimatedSalary")
     if isinstance(bs, list):
         bs = bs[0] if bs else None
@@ -62,7 +62,7 @@ def jsonld_salary(ld: dict) -> str | None:
         hi = float(hi) if hi not in (None, "") else None
     except (TypeError, ValueError):
         return None
-    return format_salary(lo, hi, cur, unit)
+    return make_salary(lo, hi, cur, unit)
 
 
 def jsonld_location(ld: dict) -> str:
@@ -80,8 +80,6 @@ def jsonld_location(ld: dict) -> str:
         s = ", ".join(p for p in parts if p and p.strip().lower() not in PLACEHOLDERS)
         if s and s not in out:
             out.append(s)
-    if not out and str(ld.get("jobLocationType", "")).upper() == "TELECOMMUTE":
-        return "Remote"
     return "; ".join(out)
 
 
@@ -97,6 +95,8 @@ def apply_jsonld(job, ld: dict | None):
         job.salary = jsonld_salary(ld)
     if not job.location:
         job.location = jsonld_location(ld)
+    if not job.workplace and "TELECOMMUTE" in str(ld.get("jobLocationType", "")).upper():
+        job.workplace = "remote"
     if ld.get("title") and not job.title:
         job.title = ld["title"]
     return job

@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .extract import Salary
+from .http import BoardGone, json_of
+
 
 @dataclass
 class Job:
@@ -16,8 +19,8 @@ class Job:
     # gives a date. None when unknown (first_seen is used instead).
     posted_at: str | None = None
     description_html: str | None = None
-    # Structured pay, already formatted ("$120k–$150k/yr"), when the platform provides one.
-    salary: str | None = None
+    salary: Salary | None = None  # structured pay from the platform, when it provides one
+    workplace: str | None = None  # "remote" / "hybrid" / "onsite" from a platform field; else detected from text
     # Listing came without a full description / exact date / pay: fetch the posting once if it matches.
     needs_detail: bool = False
     # Platform-specific values the detail fetch needs (paths, ids). Never stored in state.
@@ -30,7 +33,11 @@ class Listing:
     # False when the fetcher stopped early on purpose (e.g. Workday past the age cutoff) or when the
     # platform caps the listing: absent ids then say nothing about the job being closed.
     complete: bool = True
-    note: str = ""
+    # The server said the listing has not changed since the last run (HTTP 304): nothing to diff.
+    unchanged: bool = False
+
+
+UNCHANGED = object()
 
 
 class Fetcher:
@@ -41,13 +48,46 @@ class Fetcher:
     def __init__(self, http, cfg: dict | None = None):
         self.http = http
         self.cfg = cfg or {}
-        # Discovery results that rarely change (Workday sites, Eightfold domains). The runner points
-        # this at the saved state so they survive between runs; `check` starts empty.
+        # Discovery results and ETags kept between runs (Workday sites, Eightfold domains, listing
+        # ETags). The runner points this at the saved state; `check` and `preview` start empty.
         self.cache: dict = {}
+        self.conditional = False  # send If-None-Match with stored ETags (set by the runner)
+        self._pending: dict = {}  # board -> ETag seen this run, kept once the listing proves complete
 
-    def list_jobs(self, board: str, cutoff_days: int | None = None) -> Listing:  # pragma: no cover
+    def list_jobs(self, board: str, cutoff_days: int | None = None, known: set | None = None) -> Listing:  # pragma: no cover
+        """All current postings of a board. `known`: ids already seen on this board (None on a first
+        read); fetchers whose listing is sorted newest-first stop paging once they reach those."""
         raise NotImplementedError
 
     def detail(self, board: str, job: Job) -> Job:
         """Fill description/posted_at/salary for one job. Default: nothing to add."""
         return job
+
+    # -- conditional GET ----------------------------------------------------------------------------
+    def get_json_cached(self, url: str, board: str, part: str = ""):
+        """GET with If-None-Match (when conditional). Returns UNCHANGED on HTTP 304, else the JSON.
+        `part` names one page of a paged listing; call remember_etag() to keep the new ETag."""
+        key = f"etag:{self.name}/{board}" + (f"#{part}" if part else "")
+        hit = self.cache.get(key) if self.conditional else None
+        headers = {"If-None-Match": hit["etag"]} if hit and hit.get("url") == url else {}
+        resp = self.http.get(url, headers=headers, ok_statuses=(304,))
+        if resp.status_code == 304:
+            return UNCHANGED
+        if resp.status_code in (404, 410):
+            self.cache.pop(key, None)
+            raise BoardGone(f"HTTP {resp.status_code} for {url.split('?')[0]}")
+        self._pending[(board, part)] = (key, url, resp.headers.get("ETag"))
+        return json_of(resp)
+
+    def remember_etag(self, board: str, part: str = "", keep: bool = True, count: int | None = None) -> None:
+        """Store the ETag of the last get_json_cached(board, part); keep=False drops it instead."""
+        key, url, etag = self._pending.pop((board, part), (None, None, None))
+        if not key:
+            return
+        if etag and keep:
+            self.cache[key] = {"etag": etag, "url": url, **({"count": count} if count is not None else {})}
+        else:
+            self.cache.pop(key, None)
+
+    def cached_count(self, board: str, part: str) -> int | None:
+        return (self.cache.get(f"etag:{self.name}/{board}#{part}") or {}).get("count")

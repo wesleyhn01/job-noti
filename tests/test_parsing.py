@@ -5,8 +5,8 @@ from zoneinfo import ZoneInfo
 from jobnoti import dates
 from jobnoti.ats.common import find_job_posting, jsonld_salary
 from jobnoti.config import load_config
-from jobnoti.extract import SkillMatcher, clearance, degree, format_salary, requirements_line, salary_from_text, years_of_experience
-from jobnoti.filters import LocationFilter, TitleFilter
+from jobnoti.extract import SkillMatcher, clearance, degree, make_salary, requirements, salary_from_text, years_required
+from jobnoti.filters import TitleFilter
 from jobnoti.textutil import html_to_text, summarize
 
 from helpers import fixture, fixture_json
@@ -62,15 +62,21 @@ class DatesTest(unittest.TestCase):
 
 class SalaryTest(unittest.TestCase):
     def test_format(self):
-        self.assertEqual(format_salary(120000, 150000, "USD", "year"), "$120k–$150k/yr")
-        self.assertEqual(format_salary(120000, 150000), "$120k–$150k/yr")
-        self.assertEqual(format_salary(55, 55, "USD", "per-hour-wage"), "$55/hr")
-        self.assertEqual(format_salary(45, 60.5), "$45–$60.50/hr")
-        self.assertEqual(format_salary(87069, 124385, "USD"), "$87.1k–$124.4k/yr")
-        self.assertEqual(format_salary(60000, 80000, "EUR", "1 YEAR"), "€60k–€80k/yr")
-        self.assertEqual(format_salary(100000, 120000, "CHF"), "CHF 100k–CHF 120k/yr")
-        self.assertIsNone(format_salary(None, None))
-        self.assertIsNone(format_salary(0, 0))
+        f = lambda *a: make_salary(*a).text()  # noqa: E731
+        self.assertEqual(f(120000, 150000, "USD", "year"), "$120k–$150k/yr")
+        self.assertEqual(f(120000, 150000), "$120k–$150k/yr")
+        self.assertEqual(f(55, 55, "USD", "per-hour-wage"), "$55/hr")
+        self.assertEqual(f(45, 60.5), "$45–$60.50/hr")
+        self.assertEqual(f(87069, 124385, "USD"), "$87.1k–$124.4k/yr")
+        self.assertEqual(f(60000, 80000, "EUR", "1 YEAR"), "€60k–€80k/yr")
+        self.assertEqual(f(100000, 120000, "CHF"), "CHF 100k–CHF 120k/yr")
+        self.assertIsNone(make_salary(None, None))
+        self.assertIsNone(make_salary(0, 0))
+
+    def test_annual_usd(self):
+        self.assertEqual(make_salary(50, 60).annual_usd(), (104000, 124800))  # hourly x 2080
+        self.assertEqual(make_salary(10000, 10000, "USD", "month").annual_usd(), (120000, 120000))
+        self.assertIsNone(make_salary(60000, 80000, "EUR").annual_usd())  # no guessed exchange rates
 
     def test_from_text(self):
         cases = {
@@ -85,13 +91,14 @@ class SalaryTest(unittest.TestCase):
             "Offices in 50 countries, 3 to 5 days in office": None,
         }
         for text, want in cases.items():
-            self.assertEqual(salary_from_text(text), want, text)
+            got = salary_from_text(text)
+            self.assertEqual(got.text() if got else None, want, text)
 
     def test_jsonld_salary(self):
         ld = {"baseSalary": {"@type": "MonetaryAmount", "currency": "USD",
                              "value": {"@type": "QuantitativeValue", "minValue": 120000, "maxValue": 150000, "unitText": "YEAR"}}}
-        self.assertEqual(jsonld_salary(ld), "$120k–$150k/yr")
-        self.assertEqual(jsonld_salary({"baseSalary": {"currency": "USD", "value": {"value": 55, "unitText": "HOUR"}}}), "$55/hr")
+        self.assertEqual(jsonld_salary(ld).text(), "$120k–$150k/yr")
+        self.assertEqual(jsonld_salary({"baseSalary": {"currency": "USD", "value": {"value": 55, "unitText": "HOUR"}}}).text(), "$55/hr")
         self.assertIsNone(jsonld_salary({}))
 
     def test_find_job_posting(self):
@@ -103,16 +110,16 @@ class SalaryTest(unittest.TestCase):
 class RequirementsTest(unittest.TestCase):
     def test_years(self):
         cases = {
-            "3+ years of experience with Python": "3+ yrs",
-            "5-7 years of professional experience": "5–7 yrs",
-            "at least five years of industry experience": "5+ yrs",
-            "Minimum of 2 years experience in a SOC": "2+ yrs",
-            "Requires 8 or more years of related experience": "8+ yrs",
-            "BS with 12+ years of experience or MS with 10 years": "12+ yrs",
+            "3+ years of experience with Python": (3, None),
+            "5-7 years of professional experience": (5, 7),
+            "at least five years of industry experience": (5, None),
+            "Minimum of 2 years experience in a SOC": (2, None),
+            "Requires 8 or more years of related experience": (8, None),
+            "BS with 12+ years of experience or MS with 10 years": (12, None),
             "We have been in business for 25 years and are 3 years old": None,
         }
         for text, want in cases.items():
-            self.assertEqual(years_of_experience(text), want, text)
+            self.assertEqual(years_required(text), want, text)
 
     def test_degree(self):
         self.assertEqual(degree("Bachelor's degree in Computer Science or related field"), "BS in CS")
@@ -145,12 +152,14 @@ class RequirementsTest(unittest.TestCase):
         <h3>Basic Qualifications</h3><ul><li>3+ years of experience building APIs in Python on AWS</li>
         <li>Bachelor's degree in Computer Science</li><li>Active Secret clearance</li></ul>
         <h3>Benefits</h3><p>401(k), medical, dental</p>"""
-        self.assertEqual(requirements_line(desc, sk), "3+ yrs · Python, AWS · BS in CS · Secret clearance")
+        r = requirements(desc, sk)
+        self.assertEqual(r.line(), "3+ yrs · Python, AWS · BS in CS · Secret clearance")
+        self.assertEqual((r.min_years, r.clearance), (3, "Secret clearance"))
 
     def test_requirements_max_length(self):
         sk = SkillMatcher(CFG["skills"])
         desc = "<p>10+ years of experience. Python Java JavaScript TypeScript Kubernetes Terraform. Bachelor's or Master's degree in Computer Science. TS/SCI with polygraph.</p>"
-        line = requirements_line(desc, sk, max_len=60)
+        line = requirements(desc, sk).line(max_len=60)
         self.assertLessEqual(len(line), 60)
         self.assertTrue(line.startswith("10+ yrs"))
 
@@ -176,14 +185,14 @@ class SummaryTest(unittest.TestCase):
         self.assertTrue(s.endswith("…"))
 
     def test_entity_escaped_html(self):
-        gh = fixture_json("greenhouse_discord.json")["jobs"][1]["content"]  # "&lt;div ..."
+        gh = fixture_json("greenhouse_discord_detail.json")["content"]  # "&lt;div ..."
         self.assertNotIn("&lt;", html_to_text(gh))
         self.assertTrue(summarize(gh, "Discord"))
 
 
 class FilterTest(unittest.TestCase):
     def setUp(self):
-        self.t = TitleFilter(CFG["title_filters"], CFG["title_exclude"])
+        self.t = TitleFilter(CFG["categories"], CFG["title_exclude"])
 
     def test_categories(self):
         cases = {
@@ -214,15 +223,9 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(self.t.match("Chief Information Security Officer"), "Cybersecurity")
         self.assertEqual(self.t.match("Linux Device Driver Engineer"), "Software")
 
-    def test_location(self):
-        lf = LocationFilter(include=["United States", r"\bUSA?\b", r", [A-Z]{2}\b", "Remote"], exclude=["India"])
-        self.assertTrue(lf.ok("McLean, VA"))
-        self.assertTrue(lf.ok(""))  # unknown passes
-        self.assertTrue(lf.ok("Bangalore, India; Remote US"))  # include beats exclude
-        self.assertFalse(lf.ok("Bangalore, India"))
-        self.assertFalse(lf.ok("London, England"))
-        self.assertTrue(LocationFilter().ok("Anywhere"))
-
+    def test_title_in_several_categories(self):
+        self.assertEqual(self.t.categories_of("Security Software Engineer"), ["Software", "Cybersecurity"])
+        self.assertEqual(self.t.categories_of("Sales Engineer"), [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -103,11 +103,27 @@ class State:
     def seen_ids(self, key: str) -> dict:
         return self.seen.setdefault(key, {})
 
-    def mark_seen(self, key: str, ids, now) -> None:
+    def mark_seen(self, key: str, ids, now, full: bool = False) -> None:
+        """Record ids as seen today. `full`: these are the board's whole current listing."""
         today = now.date().isoformat()
         s = self.seen_ids(key)
         for i in ids:
             s[str(i)] = today
+        if full:
+            self.board(key)["listed_on"] = today
+
+    def refresh_seen(self, key: str, now) -> None:
+        """The listing answered 'not modified' (HTTP 304): the ids of the last full listing are still
+        listed, so they count as seen today (otherwise they would age out of `seen`)."""
+        b = self.board(key)
+        last, today = b.get("listed_on"), now.date().isoformat()
+        if not last or last == today:
+            return
+        s = self.seen_ids(key)
+        for i, d in s.items():
+            if d == last:
+                s[i] = today
+        b["listed_on"] = today
 
     def prune_seen(self, key: str, now, retention_days: int) -> int:
         cutoff = (now - timedelta(days=retention_days)).date().isoformat()
@@ -128,9 +144,6 @@ class State:
             if v is not None:
                 rec[k] = v
         return rec
-
-    def first_seen(self, key: str) -> str | None:
-        return (self.jobs.get(key) or {}).get("first_seen")
 
     def recently_notified(self, dkey: str, now, window_days: int) -> bool:
         at = dates.to_datetime(self.recent.get(dkey))

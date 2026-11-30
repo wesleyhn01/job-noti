@@ -89,7 +89,7 @@ class Workday(Fetcher):
             raise FetchError(f"workday {site}: unexpected listing shape")
         return data
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host, _, pinned = board.partition("/")
         host = host.lower()
         tenant = host.split(".")[0]
@@ -98,17 +98,18 @@ class Workday(Fetcher):
         else:
             sites, cached = self._sites(host)
         try:
-            return self._list_sites(host, tenant, sites, cutoff_days)
+            return self._list_sites(host, tenant, sites, cutoff_days, known)
         except FetchError as e:
             if not cached or "no career site answered" not in str(e):
                 raise
             # A cached site list went stale (site renamed): rediscover once.
             sites, _ = self._sites(host, refresh=True)
-            return self._list_sites(host, tenant, sites, cutoff_days)
+            return self._list_sites(host, tenant, sites, cutoff_days, known)
 
-    def _list_sites(self, host, tenant, sites, cutoff_days):
-        # Early stop: Workday lists roughly newest-first but not strictly, so it is only safe with a
-        # margin of several consecutive all-old pages. See README.
+    def _list_sites(self, host, tenant, sites, cutoff_days, known=None):
+        # Early stop: Workday lists roughly newest-first but not strictly, so paging stops only after a
+        # margin of consecutive pages that are all older than the cutoff, or (on later reads) all
+        # already seen. See README.
         stop_after = int(self.cfg.get("workday_early_stop_pages") or 0)
         jobs: dict[str, Job] = {}
         complete, found_site = True, False
@@ -118,7 +119,7 @@ class Workday(Fetcher):
                 continue
             found_site = True
             total = int(first.get("total") or 0)
-            pages, old_streak, offset = [first], 0, PAGE
+            pages, old_streak, known_streak, offset = [first], 0, 0, PAGE
             while True:
                 page = pages.pop()
                 self._add(host, site, page["jobPostings"], jobs)
@@ -129,6 +130,12 @@ class Workday(Fetcher):
                     else:
                         old_streak = 0
                     if old_streak >= stop_after:
+                        complete = False
+                        break
+                if stop_after and known is not None:
+                    paths = [p.get("externalPath") for p in page["jobPostings"]]
+                    known_streak = known_streak + 1 if paths and all(x in known for x in paths) else 0
+                    if known_streak >= min(2, stop_after):
                         complete = False
                         break
                 if offset >= total or not page["jobPostings"] or offset >= PAGE * MAX_PAGES:

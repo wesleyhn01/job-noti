@@ -1,0 +1,42 @@
+# Profiles: who gets alerted about what. Every profile posts to the same Discord webhook.
+# A posting that matches several profiles is sent ONCE, with all their names in the footer and all
+# their mentions pinged. Check your edits with:   python -m jobnoti validate
+# See what they would match right now with:      python -m jobnoti preview
+#
+# Every setting is optional except `name`; leave one out to not filter on it.
+#
+#   categories:        [Software, Cybersecurity, IT]   title categories from config.yaml (default: all)
+#   title_include:     ['software (engineer|developer)']  regexes; the title must match one
+#   title_exclude:     ['\bintern\b', 'principal|staff|director']  regexes; drop titles matching any
+#   companies:         [Capital One, Booz Allen]   only these companies (part of the name is enough)
+#   exclude_companies: [Amazon]
+#   sectors:           [Financial Services, Cybersecurity]  sector or sub-sector names from companies.yaml
+#   locations:         [VA, DC, MD, Remote]   any of: a state (VA or Virginia), US, Remote (remote anywhere),
+#                                             Remote US, a city or country ("Arlington, VA", Austin, Canada),
+#                                             or /a regex/
+#   exclude_locations: [India]                drops a location; a posting with no location left is dropped
+#   unknown_location:  include | exclude      posting shows no location (default include)
+#   workplace:         [remote, hybrid, onsite]   (default: all three)
+#   unknown_workplace: include | exclude      posting does not say (default include)
+#   min_salary:        115000 or 115k         yearly USD; hourly pay is counted as x2080
+#   salary_basis:      mid | min | max        which part of a pay range must reach min_salary (default mid:
+#                                             $100k-$130k counts as $115k)
+#   unknown_salary:    include | exclude      posting shows no pay (about half do) (default include)
+#   max_years:         5                      skip postings requiring more years of experience
+#   clearance:         any | exclude | only   exclude = skip jobs needing Secret/TS/TS-SCI/polygraph;
+#                                             only = just those (Public Trust is not counted)
+#   mention:           ['123456789012345678', '$DISCORD_USER_IDS_SWE']   who to ping for this profile:
+#                                             user ids, or $NAME of an env var / GitHub secret with ids
+#                                             (default: mention_user_ids / DISCORD_USER_IDS)
+#   enabled:           false                  pause the profile
+
+profiles:
+  - name: Virginia SWE
+    categories: [Software]
+    title_include: ['software (engineer|developer|development)', '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b']
+    locations: [VA]
+
+  - name: Tech 115K+
+    categories: [Software, Cybersecurity, IT]
+    min_salary: 115k
+    unknown_salary: exclude   # only postings that list pay; "include" also keeps the ~half that do not

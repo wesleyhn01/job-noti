@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from jobnoti import dates
 from jobnoti.ats import make_fetchers
 from jobnoti.config import DEFAULTS, Board, load_config
-from jobnoti.http import BudgetExhausted
+from jobnoti.http import BudgetExhausted, Http
 from jobnoti.models import Fetcher, Job, Listing
 from jobnoti.runner import Runner
 from jobnoti.schedule import Scheduler, last_slot, parse_times
@@ -15,7 +15,7 @@ from helpers import FakeHttp, fixture_json
 
 ET = ZoneInfo("America/New_York")
 # Fixed 9 AM / 5 PM schedule so these tests do not depend on the times chosen in config.yaml.
-CFG = {**load_config("config.yaml"), "schedules": {"twice_daily": {"times": ["09:00", "17:00"], "platforms": ["workday", "eightfold", "workable"]}}}
+CFG = {**load_config("config.yaml", None), "schedules": {"twice_daily": {"times": ["09:00", "17:00"], "platforms": ["workday", "eightfold", "workable"]}}}
 T = dates.to_datetime
 
 
@@ -82,7 +82,7 @@ class ScriptedFetcher(Fetcher):
         super().__init__(None)
         self.results, self.calls = results, []
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         self.calls.append(board)
         r = self.results[board]
         if isinstance(r, Exception):
@@ -92,7 +92,7 @@ class ScriptedFetcher(Fetcher):
 
 class RunnerScheduleTest(unittest.TestCase):
     def make(self, boards, state, fetchers, now):
-        r = Runner({**CFG, "run_budget_minutes": 0}, boards, state, http=object(), log=lambda m: None, now=T(now))
+        r = Runner({**CFG, "run_budget_minutes": 0}, boards, state, http=Http(), log=lambda m: None, now=T(now))
         r.fetchers = fetchers
         return r
 
@@ -139,7 +139,7 @@ class GapCoverageTest(unittest.TestCase):
                 super().__init__(None)
                 self.calls = []
 
-            def list_jobs(self, board, cutoff_days=None):
+            def list_jobs(self, board, cutoff_days=None, known=None):
                 self.calls.append(board)
                 return Listing([Job(id=str(i), title=t, url=f"https://x/{i}", posted_at=p) for i, t, p in listing["cap"]])
 
@@ -166,7 +166,7 @@ class GapCoverageTest(unittest.TestCase):
                 if T(t) <= T(run_at) and all(j[1] != title for j in listing["cap"]):
                     listing["cap"].append((10 + i, title, t))
             before = len(sink.sent)
-            r = Runner({**CFG, "run_budget_minutes": 0}, boards, state, http=object(), log=lambda m: None, now=T(run_at))
+            r = Runner({**CFG, "run_budget_minutes": 0}, boards, state, http=Http(), log=lambda m: None, now=T(run_at))
             r.fetchers = {"workday": wd}
             r.run(notifier=sink)
             for n in sink.sent[before:]:

@@ -22,7 +22,7 @@ MAX_PAGES = 200
 class Dayforce(Fetcher):
     name = "dayforce"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         ns, _, site = board.partition("/")
         site = site or "CANDIDATEPORTAL"
         nse, sitee = quote(ns, safe=""), quote(site, safe="")
@@ -55,7 +55,8 @@ class Dayforce(Fetcher):
                 jobs.setdefault(pid, Job(
                     id=pid, title=(p.get("jobTitle") or "").strip(),
                     url=f"{BASE}/en-US/{nse}/{sitee}/jobs/{pid}",
-                    location="; ".join(locs) or ("Remote" if p.get("hasVirtualLocation") else ""),
+                    location="; ".join(locs),
+                    workplace="remote" if p.get("hasVirtualLocation") else None,
                     posted_at=dates.normalize(p.get("postingStartTimestampUTC")),
                     description_html=p.get("jobDescription") or None,
                 ))

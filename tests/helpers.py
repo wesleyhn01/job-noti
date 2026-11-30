@@ -42,10 +42,12 @@ class FakeSession:
     def __init__(self, routes):
         self.routes = [(m, re.compile(p), r if isinstance(r, list) else [r]) for m, p, r in routes]
         self.calls: list[tuple[str, str]] = []
+        self.sent_headers: list[dict] = []
         self.headers = {}
 
     def request(self, method, url, **kw):
         self.calls.append((method, url))
+        self.sent_headers.append(dict(kw.get("headers") or {}))
         for m, rx, responses in self.routes:
             if m == method and rx.search(url):
                 spec = responses.pop(0) if len(responses) > 1 else responses[0]

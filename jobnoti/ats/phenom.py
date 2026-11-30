@@ -32,7 +32,7 @@ def widget_body(offset: int, size: int) -> str:
 class Phenom(Fetcher):
     name = "phenom"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = board.lower()
         jobs: dict[str, Job] = {}
         total, offset = None, 0

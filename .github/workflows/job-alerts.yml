@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "run = notify + save state; dry-run = print only; check = test every board"
+        description: "run = send + save state · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without sending"
         type: choice
-        options: [run, dry-run, check]
+        options: [run, preview, test-webhook, check, dry-run]
         default: run
       all_boards:
         description: "Fetch every board now, ignoring the twice-daily schedule of Workday/Eightfold/Workable"
@@ -47,15 +47,18 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          if [ "$COMMAND" = "run" ] && [ -z "$DISCORD_WEBHOOK_URL" ]; then
+          if { [ "$COMMAND" = "run" ] || [ "$COMMAND" = "test-webhook" ]; } && [ -z "$DISCORD_WEBHOOK_URL" ]; then
             echo "::warning::DISCORD_WEBHOOK_URL secret is not set; skipping this run (state untouched)."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Validate config.yaml, profiles.yaml, companies.yaml
+        run: python -m jobnoti validate
+
       - name: Restore state from the state branch
-        if: steps.secrets.outputs.ok == 'true'
+        if: steps.secrets.outputs.ok == 'true' && (env.COMMAND == 'run' || env.COMMAND == 'dry-run')
         run: |
           mkdir -p state
           if git fetch --depth=1 origin state 2>/dev/null; then
@@ -71,10 +74,14 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_USER_IDS: ${{ secrets.DISCORD_USER_IDS }}
+          # A profile with `mention: ['$NAME']` reads the secret NAME: add one line per name, e.g.
+          # DISCORD_USER_IDS_SWE: ${{ secrets.DISCORD_USER_IDS_SWE }}
         run: |
           case "$COMMAND" in
-            run)     python -m jobnoti run $ALL_BOARDS --state state/state.json ;;
-            dry-run) python -m jobnoti run --dry-run $ALL_BOARDS --state state/state.json ;;
+            run)          python -m jobnoti run $ALL_BOARDS --state state/state.json ;;
+            dry-run)      python -m jobnoti run --dry-run $ALL_BOARDS --state state/state.json ;;
+            preview)      python -m jobnoti preview --limit 10 ;;
+            test-webhook) python -m jobnoti test-webhook ;;
             check)   python -m jobnoti check --report check-report.txt --json check-report.json
                      { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac

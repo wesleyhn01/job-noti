@@ -1,12 +1,15 @@
-"""config.yaml + companies.yaml loading, with environment overrides for secrets."""
+"""Loading and validating config.yaml, profiles.yaml and companies.yaml."""
 from __future__ import annotations
 
+import difflib
 import os
+import re
 from dataclasses import dataclass
 
 import yaml
 
-from .notify import parse_user_ids
+from .profiles import ConfigError, Profile, parse_profiles, resolve_mentions
+from .schedule import parse_times
 
 DEFAULTS = {
     "timezone": "America/New_York",
@@ -14,25 +17,24 @@ DEFAULTS = {
     "max_age_days": 14,
     "dedupe_days": 7,
     "seen_retention_days": 30,
+    "combine_locations": True,
+    "summary_max_chars": 200,
+    "requirements_max_chars": 150,
+    "max_skills": 4,
+    "mention_user_ids": [],
+    "categories": {},
+    "title_exclude": [],
+    "skills": [],
+    "schedules": {},
     "workers": 16,
     "per_host_concurrency": 4,
     "host_groups": {"myworkdayjobs.com": 2, "eightfold.ai": 1, "workable.com": 1},
     "pacing": {"myworkdayjobs.com": 0.5, "eightfold.ai": 1.5, "workable.com": 3.0},
-    "schedules": {},
     "request_timeout": 30,
     "run_budget_minutes": 45,
     "gone_after_runs": 3,
     "gone_recheck_days": 7,
-    "summary_max_chars": 200,
-    "requirements_max_chars": 150,
-    "max_skills": 4,
     "workday_early_stop_pages": 3,
-    "mention_user_ids": [],
-    "title_filters": {},
-    "title_exclude": [],
-    "location_include": [],
-    "location_exclude": [],
-    "skills": [],
     "eightfold_domains": {},
 }
 
@@ -51,32 +53,75 @@ class Board:
         return f"{self.ats}/{self.board}"
 
 
-def load_config(path: str) -> dict:
+def _read_yaml(path: str, what: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return yaml.safe_load(f)
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{what} ({path}) is not valid YAML: {e}") from None
+
+
+def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles.yaml") -> dict:
+    """config.yaml merged over the defaults, validated, with the parsed profiles under cfg['profiles']."""
     cfg = dict(DEFAULTS)
     if path and os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            cfg.update(yaml.safe_load(f) or {})
+        data = _read_yaml(path, "config.yaml") or {}
+        for key in data:
+            if key not in DEFAULTS:
+                hint = difflib.get_close_matches(str(key), DEFAULTS, n=1)
+                raise ConfigError(f"config.yaml: unknown setting '{key}'" + (f" (did you mean '{hint[0]}'?)" if hint else ""))
+        cfg.update(data)
+    if not cfg["categories"]:
+        raise ConfigError("config.yaml: `categories` is empty: define at least one title category")
+    for name, pats in cfg["categories"].items():
+        for pat in pats or []:
+            try:
+                re.compile(pat, re.I)
+            except re.error as e:
+                raise ConfigError(f"config.yaml: category '{name}' has a bad regex {pat!r}: {e}") from None
+    for pat in cfg["title_exclude"] or []:
+        try:
+            re.compile(pat, re.I)
+        except re.error as e:
+            raise ConfigError(f"config.yaml: title_exclude has a bad regex {pat!r}: {e}") from None
+    for name, spec in (cfg["schedules"] or {}).items():
+        try:
+            parse_times(spec.get("times"))
+        except (ValueError, AttributeError):
+            raise ConfigError(f"config.yaml: schedule '{name}' needs times like [\"13:00\", \"20:00\"]") from None
     env_ids = os.environ.get("DISCORD_USER_IDS", "").strip()
-    cfg["mention_user_ids"] = parse_user_ids(env_ids) if env_ids else parse_user_ids(cfg.get("mention_user_ids"))
+    cfg["mention_user_ids"] = resolve_mentions(env_ids.split(",") if env_ids else cfg.get("mention_user_ids"))
+    profiles_data = _read_yaml(profiles_path, "profiles.yaml") if profiles_path and os.path.exists(profiles_path) else None
+    cfg["profiles"] = parse_profiles(profiles_data, list(cfg["categories"]))
     return cfg
+
+
+def mentions_for(profiles: list[Profile], default: list[str]) -> list[str]:
+    out: list[str] = []
+    for p in profiles:
+        for uid in (default if p.mention is None else p.mention):
+            if uid not in out:
+                out.append(uid)
+    return out
 
 
 def parse_entry(entry: str) -> tuple[str, str]:
     ats, sep, board = (entry or "").strip().partition("/")
     if not sep or not ats or not board:
-        raise ValueError(f"bad board entry {entry!r} (expected ats/board-id)")
+        raise ConfigError(f"companies.yaml: bad board entry {entry!r} (expected ats/board-id, e.g. greenhouse/discord)")
     return ats.lower(), board
 
 
-def load_companies(path: str) -> list[Board]:
-    """companies.yaml: {Sector: {Sub-sector: [{company, board, enabled?}]}} (a flat list also works)."""
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+def load_companies(path: str = "companies.yaml") -> list[Board]:
+    """companies.yaml: {Sector: {Sub-sector: [{company, board, enabled?, schedule?}]}} (a flat list also works)."""
+    data = _read_yaml(path, "companies.yaml") or {}
     out: list[Board] = []
 
     def add(items, sector="", subsector=""):
         for it in items or []:
-            if not isinstance(it, dict) or it.get("enabled") is False:
+            if not isinstance(it, dict) or "board" not in it:
+                raise ConfigError(f"companies.yaml: each entry needs `company` and `board`, got {it!r}")
+            if it.get("enabled") is False:
                 continue
             ats, board = parse_entry(it["board"])
             out.append(Board(company=str(it.get("company") or board), ats=ats, board=board, sector=sector,

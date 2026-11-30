@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from ..http import BoardGone, FetchError, json_of
 from ..models import Fetcher, Job, Listing
+from ..places import normalize_workplace
 
 KNOWN_UIDS = {"claroty": ("Claroty", "F2.004"), "cyera": ("cyera", "17.008")}
 
@@ -20,7 +21,7 @@ KNOWN_UIDS = {"claroty": ("Claroty", "F2.004"), "cyera": ("cyera", "17.008")}
 class Comeet(Fetcher):
     name = "comeet"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         name, _, uid = board.partition("/")
         if not uid:
             known = KNOWN_UIDS.get(name.lower())
@@ -42,13 +43,12 @@ class Comeet(Fetcher):
         for p in data:
             body = "\n".join(f"<h3>{d.get('name', '')}</h3>\n{d['value']}" for d in p.get("details") or [] if d.get("value"))
             loc = (p.get("location") or {}).get("name") or ""
-            if (p.get("workplace_type") or "").lower() == "remote" and "remote" not in loc.lower():
-                loc = f"{loc} (Remote)" if loc else "Remote"
             jobs.append(Job(
                 id=p["uid"], title=(p.get("name") or "").strip(),
                 url=p.get("url_active_page") or p.get("url_comeet_hosted_page") or f"{page_url}/{p['uid']}",
                 location=loc,
                 posted_at=None,  # Comeet exposes only time_updated, not a publish date: first_seen is used
+                workplace=normalize_workplace(p.get("workplace_type")),
                 description_html=body or None,
             ))
         return Listing(jobs)

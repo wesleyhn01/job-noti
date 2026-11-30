@@ -1,236 +1,190 @@
 # job-noti
 
-Watches company job boards, finds **new** postings whose titles match your target roles
-(Software, Cybersecurity, IT), and sends **one Discord message per posting** to a webhook.
+Watches 911 company job boards, finds **new** postings, and sends **one Discord message per posting**
+to your webhook, filtered by **profiles** (for example "software jobs in Virginia" and "any tech job
+paying $115k+"). All profiles share one webhook; a posting that matches several is sent once.
 
 ```
-**Software Engineer**                                   <- embed title, links to the posting
+**Software Engineer**                                   <- title, links to the posting
 Capital One
 Builds and maintains cloud-based payment APIs for the card platform.
 Requirements: 3+ yrs · Python, AWS · BS in CS · Secret clearance
-Salary: $120k–$150k/yr                                  <- omitted when unknown
+Salary: $120k–$150k/yr                                  <- omitted when the posting shows none
 Posted: Nov 28, 2026 9:14 AM ET · 2 days ago
-McLean, VA · Software                                   <- embed footer (location · category)
-@user1 @user2                                           <- message content, so they ping
+Also in: Plano, TX · New York, NY                       <- same role in other cities, linked
+McLean, VA · Hybrid · Virginia SWE + Tech 115K+         <- footer: location · workplace · profiles
+@you @friend                                            <- the matching profiles' mentions
 ```
 
-- Summary and requirements are extracted from the description with plain regex (no AI): HTML is
-  stripped, boilerplate sections (About us, Benefits, EEO, pay transparency) are skipped, the summary
-  is the first meaningful sentence of the role description (≤200 chars), and the requirements line
-  (≤150 chars) holds years of experience, up to 4 skills from `config.yaml`, degree, and clearance.
-- Salary comes from structured fields first (Greenhouse `pay_input_ranges`, Lever `salaryRange`,
-  Ashby `compensation`, JSON-LD `baseSalary`, Jibe salary fields), else from a regex on the description.
-- Dates are shown in `America/New_York`. A source that gives only a date is shown without a time.
+The summary and requirements come from the description by regex (no AI): boilerplate (About us,
+Benefits, EEO) is skipped, the summary is the first sentence about the role, and the requirements
+line holds years of experience, up to 4 skills, degree and clearance. Salary comes from the
+platform's pay fields when it has them, else from the description.
 
-## Setup (GitHub Actions)
+## Quick start
 
-1. Push this repository to GitHub (the workflow runs from the default branch).
-2. Create a Discord webhook: channel **Settings → Integrations → Webhooks → New Webhook → Copy URL**.
-3. Get the Discord user ids to ping: **User Settings → Advanced → Developer Mode**, then right-click a
-   user → **Copy User ID**.
-4. In the GitHub repo: **Settings → Secrets and variables → Actions → New repository secret**:
-   - `DISCORD_WEBHOOK_URL`: the webhook URL
-   - `DISCORD_USER_IDS`: comma-separated ids, e.g. `123456789012345678,234567890123456789`
-     (overrides `mention_user_ids` in `config.yaml`; leave unset to use the config list)
-5. **Settings → Actions → General → Workflow permissions**: *Read and write permissions* (the run
-   pushes its state to the `state` branch).
-6. **Actions → Job alerts → Run workflow** with `command: check` to test every board (report in the
-   run summary and as an artifact), then once with `command: run`.
+1. **Discord webhook:** channel **Settings → Integrations → Webhooks → New Webhook → Copy URL**.
+   Your user id: **User Settings → Advanced → Developer Mode**, then right-click yourself → **Copy User ID**.
+2. **GitHub secrets** (repo **Settings → Secrets and variables → Actions**): `DISCORD_WEBHOOK_URL`, and
+   `DISCORD_USER_IDS` (comma-separated ids to ping by default).
+3. **Settings → Actions → General → Workflow permissions:** *Read and write* (state is saved to a `state` branch).
+4. Edit **`profiles.yaml`** (below). In **Actions → Job alerts → Run workflow**, run `test-webhook`
+   (one sample alert), then `preview` (what your profiles match right now, nothing sent).
+5. Run `run` once. The first run **seeds** every board silently (records what is already open);
+   from the next hourly run on, only new postings are announced.
 
-The first `run` **seeds** every board silently (records what is already open, sends nothing).
-From the next hourly run on, only postings that appear afterwards are announced. A board added to
-`companies.yaml` later is seeded on its first run the same way.
+## Profiles (`profiles.yaml`)
 
-The workflow runs hourly at :17, never overlaps itself (`concurrency: job-alerts`), stops starting
-new requests after 45 minutes, and keeps its state in `state.json` on the `state` branch as a single
-commit that is replaced on each run. Without `DISCORD_WEBHOOK_URL` it skips with a warning and
-leaves the state alone. Secrets are only read from the environment and never printed: error
-messages never include the webhook URL, and `--dry-run` shows mentions as `@user1 @user2`.
+```yaml
+profiles:
+  - name: Virginia SWE
+    categories: [Software]
+    title_include: ['software (engineer|developer|development)', '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b']
+    locations: [VA]
 
-## Polling schedule
+  - name: Tech 115K+
+    categories: [Software, Cybersecurity, IT]
+    min_salary: 115k
+    unknown_salary: exclude
 
-| Boards | When they are read |
+  - name: Remote entry-level, no clearance        # more examples
+    locations: [Remote US]
+    workplace: [remote]
+    max_years: 2
+    clearance: exclude
+    title_exclude: ['senior|staff|principal|lead|manager|director']
+    mention: ['$DISCORD_USER_IDS_FRIEND']
+```
+
+| Setting | What it does |
 |---|---|
-| Workday (430), Eightfold (22), Workable (6) | twice a day: the first run after **1:00 PM** and after **8:00 PM** Eastern (EST/EDT) |
-| everything else (453 boards) | every hourly run |
+| `name` | shown in the alert footer (required, unique) |
+| `categories` | title categories from `config.yaml`: `Software`, `Cybersecurity`, `IT` (default: all) |
+| `title_include` / `title_exclude` | regexes; the title must match one / must match none |
+| `companies` / `exclude_companies` | company names (part of the name is enough) |
+| `sectors` | sector or sub-sector names from `companies.yaml` (e.g. `Financial Services`) |
+| `locations` | any of: a state (`VA`, `Virginia`), `US`, `Remote` (remote anywhere), `Remote US`, a city or country (`Arlington, VA`, `Austin`, `Canada`), or `/regex/` |
+| `exclude_locations` | same kinds; drops those locations (a posting with no location left is dropped) |
+| `workplace` | any of `remote`, `hybrid`, `onsite` |
+| `min_salary` | yearly USD, `115000` or `115k`; hourly pay counts ×2080, monthly ×12 |
+| `salary_basis` | which part of a range must reach `min_salary`: `mid` (default: $100k–$130k counts as $115k), `min`, `max` |
+| `max_years` | skip postings asking for more years of experience |
+| `clearance` | `exclude`: skip jobs needing Secret / Top Secret / TS-SCI / polygraph; `only`: just those (Public Trust is not counted) |
+| `unknown_location` / `unknown_workplace` / `unknown_salary` | `include` (default) or `exclude` a posting that does not state it |
+| `mention` | who this profile pings: user ids, or `$NAME` of an env var / secret holding ids (add `NAME: ${{ secrets.NAME }}` to the workflow's Run step) |
+| `enabled` | `false` pauses the profile |
 
-These three platforms rate-limit or block clients that poll them often, so reading them twice a day
-instead of 24 times cuts their traffic by about 90%. With the hourly cron at :17 they are normally read
-at 1:17 PM and 8:17 PM. Each read reports **everything that appeared since the previous read**: new
-postings are found by comparing the board's job ids with the ids already seen, not by a time window,
-so the 1 PM read covers 8 PM–1 PM and the 8 PM read covers 1 PM–8 PM. The rule for when to read is
-"not read since the latest 13:00 / 20:00", which means:
+How matching works:
 
-- a run GitHub delays or skips is caught up by the next one;
-- a board the run ran out of time for (45-minute budget) is not marked read, so the next hourly run
-  continues where it stopped;
-- a board never read before is read straight away (to seed it).
+- **Locations:** "McLean, VA", "US-VA-Reston", "Tulsa, OK, US, 74101", "Arlington, Virginia" and
+  major metros ("San Francisco Bay Area", "NYC") are all understood; "Toronto, ON, CA" is Canada,
+  not California. A posting with several locations matches if any of them does.
+- **Workplace** comes from the platform when it has a field for it (Ashby, Lever, SmartRecruiters,
+  Eightfold, Comeet, Workable, Dayforce, JSON-LD), else from the location/title ("Remote (U.S.)",
+  "(Hybrid)"), else from explicit description phrases ("this role is hybrid", "3 days a week in the office").
+- **Salary, experience and clearance** are known only after the posting's description is read, so they
+  are checked last. Roughly half of postings show no pay: `unknown_salary` decides whether to keep them.
+- `python -m jobnoti validate` checks the files (typos get a "did you mean ...?") and describes each
+  profile in plain English. `preview` ends with, per profile, how many postings matched and what
+  filtered the rest (title, location, salary...), which shows which setting to loosen.
 
-**Why 1 PM and 8 PM.** Exact publish times from the boards whose platforms report one (Greenhouse,
-Lever, Ashby, SmartRecruiters, Jibe: 4,940 title-matching postings from the last 60 days at 305
-companies, Nov 2026) show postings going live mostly 10 AM–7 PM Eastern, peaking noon–4 PM (US West
-Coast mornings and middays); only ~18% go live between 5 PM and 9 AM. Waiting time from going live
-to the alert:
+`config.yaml` holds the less-changed settings: the title categories (add your own, e.g. `Data`),
+global title excludes, the skills list for the requirements line, schedules, and fetch limits.
+`companies.yaml` lists the boards by Sector / Sub-sector (`enabled: false` pauses one); it was
+generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 
-| Read times (Eastern) | Average wait | Median | Alerted within 4 h |
-|---|---|---|---|
-| 9:17 AM + 5:17 PM | 6.2 h | 4.9 h | 40% |
-| **1:17 PM + 8:17 PM** | **4.8–5.0 h** | **3.8–4.1 h** | **49–53%** |
-| 2:17 PM + 9:17 PM (lowest average) | 4.7–5.0 h | 4.0–4.2 h | 48–50% |
-| 12:17 PM + 6:17 PM (both in business hours) | 5.7–6.0 h | 3.8–4.0 h | 50–53% |
+## Commands
 
-(Ranges: per posting, and with every company weighted equally.) Workday, Eightfold and Workable
-themselves only publish a date, not a time, so their hours could not be measured; their companies
-are assumed to post on the same working-day rhythm.
+| Command | |
+|---|---|
+| `python -m jobnoti validate` | check the config files, describe each profile |
+| `python -m jobnoti preview [--profile NAME] [--limit 5] [--only 'greenhouse/*']` | most recent matches right now; no state, nothing sent |
+| `python -m jobnoti test-webhook` | send one sample alert |
+| `python -m jobnoti run` | fetch the due boards, send new matches, save state (`state/state.json`) |
+| `python -m jobnoti run --dry-run` | the same without sending or saving |
+| `python -m jobnoti run --all-boards` | ignore the twice-daily schedule for one run |
+| `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
+| `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 
-Change the times or platforms under `schedules` in `config.yaml`. One board can be moved with
-`schedule: every_run` or `schedule: twice_daily` on its `companies.yaml` entry. To read everything
-now, use **Run workflow** with *all_boards* ticked, or `run --all-boards` locally.
+All of them except `gen-companies` can be started from **Actions → Job alerts → Run workflow**.
+Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHOOK_URL` for `run`.
 
-Further measures for those platforms:
+## How it works
 
-- **Pacing:** a minimum gap between requests to each platform (`pacing`: Workday 0.5 s, Eightfold
-  1.5 s, Workable 3 s), plus at most 2 / 1 / 1 requests in flight. The bot stays under their limits
-  instead of hitting a 429 and backing off.
-- **Discovery is cached in the state:** Workday career-site names (a robots.txt request per tenant,
-  refreshed weekly or when a site stops answering) and Eightfold company domains. That saves
-  ~430 requests per Workday poll.
-- **Your own runner:** Workday's Cloudflare challenges most requests from GitHub's data-center IPs.
-  If `check` on GitHub shows Workday boards as `blocked`, run the workflow on a machine you own,
-  whose home or office IP is treated like a normal visitor's:
-  1. **Settings → Actions → Runners → New self-hosted runner** and follow the commands on that page
-     on the machine (Linux, macOS or Windows, with Python 3.12, or let `setup-python` install it).
-     Run it as a service so it survives reboots (`sudo ./svc.sh install && sudo ./svc.sh start` on Linux).
-  2. **Settings → Secrets and variables → Actions → Variables → New repository variable**:
-     `RUNNER_LABEL` = `self-hosted`. The workflow then runs there; delete the variable to go back.
+**New postings.** Each job is keyed `ats/board#job_id`. The state remembers every id seen per board;
+an id not seen before is new. The first read of a board seeds it silently. A new posting is sent if
+some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
+seen), and the same company + title + location was not sent in the last 7 days (`dedupe_days`).
+Several new postings are sent oldest first, honouring Discord's 429 `retry_after`; a message that
+fails is retried next run. `posted_at` and `first_seen` (written once) are kept per matched posting.
 
-  A self-hosted runner on a **public** repository can be made to run code from other people's pull
-  requests. Keep the repository private if you add one, or leave *Require approval for all outside
-  collaborators* on (Settings → Actions → General).
+**Errors never close jobs.** A failed fetch, a bot challenge or a sudden empty listing leaves the
+board's ids untouched; ids are forgotten 30 days after they stop appearing in a successful listing,
+so a posting that blinks out is not announced twice. A board answering 404 three runs in a row is
+retried weekly.
 
-## Running locally
+**Schedule.** The workflow runs hourly at :17 (one run at a time). Workday (430 boards), Eightfold
+(22) and Workable (6) rate-limit or block frequent clients, so they are read twice a day: the first run
+after **1 PM** and after **8 PM** Eastern. Each read reports everything since the previous read, a
+skipped or out-of-time run is caught up by the next one, and the times are in `config.yaml`
+`schedules`. They were chosen from 4,940 exact publish times (305 companies, last 60 days): postings
+go live mostly 10 AM–7 PM Eastern, peaking noon–4 PM, and 1 PM + 8 PM gives an average wait of about
+5 hours versus 6.2 for 9 AM + 5 PM. (Those three platforms publish only dates, so their own hours
+could not be measured.)
 
-```bash
-python3.12 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
-```
+**Speed.** Measured on the 315 Greenhouse/Ashby/Lever/SmartRecruiters boards: the first run reads
+197 MB; every later hourly run about **6 MB in under a minute**, because:
 
-```bash
-python -m jobnoti check                                  # test every board, report dead/empty/failing ones
-```
+- listings are requested with their ETag and unchanged boards answer `304 Not Modified` (no body);
+  Lever, which lists in no fixed order, keeps an ETag per page and skips unchanged pages;
+- Greenhouse is listed without descriptions (35 MB → 2.9 MB for SpaceX alone) and only matching
+  postings' pages are fetched;
+- platforms that list newest-first (SmartRecruiters, Oracle, and Workday with a 2-page margin) stop
+  paging at postings already seen;
+- details (description, exact date, pay) are fetched only for new postings some profile could still
+  want after checking title, company, location and workplace;
+- requests are paced per platform (Workday 0.5 s, Eightfold 1.5 s, Workable 3 s apart), Workday site
+  names and Eightfold domains are cached, and at most 4 requests per host run in parallel.
 
-```bash
-python -m jobnoti run --dry-run                          # print notifications instead of sending; state not saved
-```
+## Platforms
 
-```bash
-python -m jobnoti run --dry-run --all-boards             # same, ignoring the twice-daily schedule
-```
-
-```bash
-python -m jobnoti run --dry-run --no-seed --limit 3 --only 'greenhouse/*'   # preview with no saved state
-```
-
-```bash
-DISCORD_WEBHOOK_URL=... DISCORD_USER_IDS=... python -m jobnoti run   # send for real, state in state/state.json
-```
-
-```bash
-python -m jobnoti gen-companies                          # rebuild companies.yaml from data/companies_master.csv
-```
-
-`--only` takes comma-separated globs on `ats/board` or a platform name (`--only 'workday/*,lever'`).
-
-## Configuration
-
-- **`companies.yaml`**: the boards, grouped by Sector / Sub-sector, for hand editing. Each entry has a
-  `company` (shown in alerts) and a `board` (`ats/board-id`); `enabled: false` pauses one. It was
-  generated from `data/companies_master.csv` (rows whose `companies.yaml entry` is filled and whose
-  Status is `Live (jobs on Nov 29)` or `Confirmed`: 911 boards). Regenerating overwrites hand edits.
-- **`config.yaml`**: the three title-filter regex lists (`title_filters`: Software, Cybersecurity, IT),
-  `title_exclude`, optional `location_include` / `location_exclude`, the skills list, `max_age_days`
-  (14), `dedupe_days` (7), time zone, mention ids, and fetch limits.
-
-## How new postings are found
-
-- Every job is keyed `ats/board#job_id`. The state keeps, per board, every id seen in its listing
-  (with the last date it was seen), and for each title-matching new posting a record with
-  `first_seen` (written once), `posted_at`, and what happened to it (notified, old, duplicate...).
-- A posting is new when its id is not in the board's seen set. It is announced if its title matches
-  a category and no exclude pattern, its location passes the optional filter, it is at most 14 days
-  old, and the same company + title + location was not announced in the last 7 days.
-- `posted_at` comes from: Greenhouse `first_published`, Lever `createdAt`, Ashby `publishedAt`,
-  SmartRecruiters `releasedDate`, Workable `published_on`, Workday detail `startDate`, JSON-LD
-  `datePosted` (iCIMS, Breezy), Jibe `posted_date`, Phenom `postedDate`, Oracle `PostedDate`,
-  Eightfold `t_create`, SuccessFactors `pubDate` or the job page's `datePosted`, else `first_seen`.
-- Job details (description, exact date, pay) are fetched **only** for new postings whose title
-  matches, and only on platforms whose listing lacks them.
-- **An error is never read as jobs closing.** A failed fetch, a bot challenge, or a sudden empty
-  listing leaves the board's seen ids untouched. Ids are forgotten only 30 days after they stopped
-  appearing in a successful listing, so a posting that blinks out for a run is not announced twice.
-- HTTP 404 on a board marks it *gone*; after 3 gone runs in a row it is retried weekly. `check`
-  always tests it.
-- If several postings are new at once they are sent oldest first, and Discord 429 responses are
-  honoured (`retry_after`, plus the `X-RateLimit-*` bucket headers). A message that fails to send is
-  retried on the next run.
-
-## Fetching
-
-Each board is one task in a thread pool; requests to the same host are capped at 4 in flight, with
-lower caps and a minimum gap between requests for host groups that share one rate limit (all Workday
-tenants, Eightfold, Workable). 429 and 5xx
-are retried with `Retry-After` or exponential backoff; Cloudflare challenges are not retried.
-
-| Platform | Boards | Listing endpoint | Details for matches |
+| Platform | Boards | Listing | Details for matches |
 |---|---:|---|---|
-| greenhouse | 205 | `boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true&pay_transparency=true` | not needed |
-| ashby | 68 | `api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true` | not needed |
-| lever | 21 | `api.lever.co/v0/postings/{slug}?mode=json` (paged by 100) | not needed |
-| smartrecruiters | 23 | `api.smartrecruiters.com/v1/companies/{slug}/postings` | `/postings/{id}` |
-| workable | 6 | `apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | not needed |
-| workday | 430 | robots.txt → sites; `POST /wday/cxs/{tenant}/{site}/jobs` (20 per page) | `GET /wday/cxs/{tenant}/{site}{path}` |
+| greenhouse | 205 | `boards-api.greenhouse.io/v1/boards/{slug}/jobs` (ETag) | `/jobs/{id}?pay_transparency=true` |
+| ashby | 68 | `api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true` (ETag) | not needed |
+| lever | 21 | `api.lever.co/v0/postings/{slug}?mode=json`, 100 per page (ETag per page) | not needed |
+| smartrecruiters | 23 | `api.smartrecruiters.com/v1/companies/{slug}/postings` (newest first, ETag) | `/postings/{id}` |
+| workable | 6 | `apply.workable.com/api/v1/widget/accounts/{slug}?details=true` (ETag) | not needed |
+| workday | 430 | robots.txt → sites; `POST /wday/cxs/{tenant}/{site}/jobs`, 20 per page | `/wday/cxs/{tenant}/{site}{path}` |
 | phenom | 38 | `POST https://{host}/widgets` (refineSearch) | job page JSON-LD |
 | jibe | 35 | `https://{host}/api/jobs?page=N&limit=100` | not needed |
-| eightfold | 22 | `{slug}.eightfold.ai/api/apply/v2/jobs?domain=…` (10 per page), PCSX fallback | `/api/apply/v2/jobs/{id}` |
-| icims | 23 | `{portal}.icims.com/sitemap.xml` (search pages as fallback) | job page JSON-LD |
-| successfactors | 19 | `https://{host}/sitemap.xml` (Google Jobs RSS) | job page `datePosted` if the feed has no date |
-| taleo | 10 | `/careersection/rest/jobboard/searchjobs` | `jobdetail.ftl` state blob |
-| dayforce | 4 | `jobs.dayforcehcm.com/api/geo/{ns}/jobposting/search` | not needed |
-| comeet | 2 | `comeet.co/careers-api/2.0/company/{uid}/positions` | not needed |
-| oraclecloud | 1 | `recruitingCEJobRequisitions` (newest first, stops at the age cutoff) | `recruitingCEJobRequisitionDetails` |
-| bamboohr, recruitee, breezy, cornerstone | 1 each | ported from open-jobs | where needed |
+| eightfold | 22 | `{slug}.eightfold.ai/api/apply/v2/jobs?domain=…`, 10 per page | `/api/apply/v2/jobs/{id}` |
+| icims | 23 | `{portal}.icims.com/sitemap.xml` (one request) | job page JSON-LD |
+| successfactors | 19 | `https://{host}/sitemap.xml` (Google Jobs RSS) | job page `datePosted` if the feed has none |
+| taleo | 10 | `/careersection/rest/jobboard/searchjobs` | `jobdetail.ftl` |
+| dayforce, comeet, oraclecloud, bamboohr, recruitee, breezy, cornerstone | 1–4 each | ported from open-jobs | where needed |
 
-Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) (`backend/src/ats/*.ts`)
-and [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator)
-(`scripts/scraper.py`), taking the cheaper method where they differ: iCIMS lists from the sitemap
-(one request instead of ~30 search pages) and takes title/date/description from the posting's
-JSON-LD; Phenom detail uses JSON-LD instead of the `phApp.ddo` blob; Oracle pages newest-first and
-stops at the age cutoff.
+Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) and
+[job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator), taking the cheaper
+method where they differ.
 
 ## Known limitations
 
-- **Workday (430 boards) is the fragile part.** All tenants share one Cloudflare zone that rate-limits
-  per client IP (HTTP 429 after a handful of quick requests) and, after sustained traffic, answers
-  with a Cloudflare challenge. job-board-aggregator reports that since 2026-11-16 Workday challenges
-  most requests from GitHub-hosted runners. Twice-daily polling and pacing reduce the traffic but do
-  not change the runner's IP: if GitHub's runners stay blocked, use your own runner (see *Polling
-  schedule*). Challenges are reported as `blocked`, never as closed jobs, and the board is tried again
-  at the next 1 PM / 8 PM slot.
-- **Workday paging stops early.** Its listing is newest-first but not strictly (a sample of Cisco's
-  listing had 7 out-of-order steps in 440 postings), and reading every page is ~9,300 requests per
-  poll. Each site stops after 3 consecutive pages whose postings are all older than 15 days
-  (`workday_early_stop_pages`; 0 reads everything, about 80 minutes at the configured pacing, which
-  the out-of-time carry-over spreads across two hourly runs). A new posting listed behind 60 older
-  ones would be missed; this order was sampled, not proven.
-- **Twice-daily platforms alert later:** a Workday, Eightfold or Workable posting can reach Discord up
-  to ~7 hours (1 PM–8 PM) or ~17 hours (overnight) after it goes up; on average about 5 hours. All boards still use the same
-  14-day age limit, so nothing is skipped for arriving late.
-- **Eightfold** rate-limits hard (10 postings per request).
-- **Workable** blocks an IP that requests too many unknown accounts ("Access is temporarily
-  blocked", 429); reported as `blocked`, retried at the next slot.
-- **Comeet** has no publish date (first seen is used), and needs the company uid: the two CSV
-  companies' uids come from open-jobs' map; others need `comeet/<name>/<uid>`.
-- **GitHub schedules** can start late or skip runs under load, and GitHub disables scheduled
-  workflows in public repos after 60 days without repository activity (re-enable in the Actions tab).
+- **Workday may block GitHub's runners.** Its Cloudflare rate-limits per IP and, per
+  job-board-aggregator, challenges most requests from GitHub-hosted runners since 2026-11-16. Blocked
+  boards are reported as `blocked`, never as closed jobs. If `check` shows that, run the workflow on
+  your own machine: **Settings → Actions → Runners → New self-hosted runner** (run it as a service),
+  then add the repository variable `RUNNER_LABEL` = `self-hosted`. On a public repository keep
+  *Require approval for all outside collaborators* on, or make the repository private.
+- **Workday paging stops early:** after 3 consecutive pages (60 postings) all older than 15 days, or
+  2 pages all already seen. Its order is newest-first but not strictly (7 out-of-order steps in 440
+  sampled Cisco postings); `workday_early_stop_pages: 0` reads everything.
+- Twice-daily platforms alert up to ~7 h (daytime) or ~17 h (overnight) after a posting goes up.
+- **Comeet** has no publish date (first seen is used) and needs the company uid (`comeet/<name>/<uid>`);
+  the CSV's two Comeet companies' uids come from open-jobs.
+- Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).
+- GitHub may delay scheduled runs, and disables schedules in public repos after 60 days without
+  repository activity (re-enable in the Actions tab).
 
 ## Tests
 
@@ -238,31 +192,18 @@ stops at the age cutoff.
 python -m unittest discover -s tests
 ```
 
-Fetcher tests replay responses recorded from the live endpoints on 2026-11-30 (`tests/fixtures`),
-through the real HTTP/retry layer. Other tests cover the title/location filters, date, salary,
-requirements and summary parsing, new-posting detection (seeding, errors, empty listings, age,
-dedupe, ordering, send failures), state, and the Discord payload and 429 handling.
+Fetcher tests replay responses recorded from the live endpoints (`tests/fixtures`) through the real
+HTTP layer; the others cover profiles, locations, workplace, dates, salary, requirements, summaries,
+new-posting detection, ETag/304 handling, schedules, state, and the Discord payload.
 
 ## Verification notes (2026-11-30)
 
-Checked live from a sandbox that could reach only 20 job-board hosts (the shared APIs plus one or two
-boards per other platform), so 573 of the 911 boards could not be tested from there; run `check` in
-GitHub Actions for the full picture.
-
-- Worked live: Greenhouse, Lever, Ashby, SmartRecruiters (listing + detail), Jibe (Atlassian),
-  Phenom (Chewy, listing + job-page JSON-LD), iCIMS (Peraton sitemap + JSON-LD), SuccessFactors
-  (BOK Financial RSS + job-page date), Oracle Cloud (JPMorgan Chase), BambooHR (Munich Re), Comeet
-  (Cyera), Dayforce (MUFG: the flow works, the board has 0 postings), Eightfold (Netflix v2 API with
-  `domain=netflix.com`), Workday (Capital One, Cisco, RTX: robots.txt, listing, detail, until
-  Cloudflare began challenging the sandbox IP).
-- Not confirmed: Workable (the sandbox IP was blocked, so its test fixture is synthetic, built from
-  the response shape in open-jobs), Taleo, Recruitee, Breezy and Cornerstone (no reachable board).
-- `taleo/zionsbancorp` redirects to `zionsbancorp.referrals.selectminds.com`, which is not a Taleo
-  career section: it will report an error until its entry is changed.
-- `eightfold/netflix` redirects `/careers` to `explore.jobs.netflix.net`; the fetcher follows the
-  redirect to find the company domain (or set `eightfold_domains: {netflix: netflix.com}`).
-- Dead (404 / not found): `greenhouse/thoughtworks`, `greenhouse/allencontrolsystems`,
-  `smartrecruiters/Sandisk`, `dayforce/avidxchange`.
-- Empty (board answers, 0 postings): `greenhouse/eventbriteinc`, `smartrecruiters/Shopify`,
-  `smartrecruiters/Cyberark1`, `smartrecruiters/biogen`, `lever/sophos`, `lever/shieldai`,
-  `workable/terranorbital`, `dayforce/mufg`.
+Checked live from a sandbox that could reach the shared APIs plus a few boards per other platform
+(338 of 911 boards): 318 worked. Not confirmed live: Workable (the sandbox IP was blocked; its test
+fixture is synthetic, shaped after open-jobs), Taleo, Recruitee, Breezy, Cornerstone. Findings:
+dead `greenhouse/thoughtworks`, `greenhouse/allencontrolsystems`, `smartrecruiters/Sandisk`,
+`dayforce/avidxchange`; empty `greenhouse/eventbriteinc`, `smartrecruiters/Shopify`,
+`smartrecruiters/Cyberark1`, `smartrecruiters/biogen`, `lever/sophos`, `lever/shieldai`,
+`workable/terranorbital`, `dayforce/mufg`; `taleo/zionsbancorp` redirects to a SelectMinds site
+(not Taleo); `eightfold/netflix` redirects to explore.jobs.netflix.net (followed to find its domain).
+Run `check` in GitHub Actions for the full picture.

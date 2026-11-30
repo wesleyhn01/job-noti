@@ -58,7 +58,7 @@ def parse_rss(xml_text: str) -> list[Job]:
 class SuccessFactors(Fetcher):
     name = "successfactors"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         resp = self.http.get(f"https://{board.lower()}/sitemap.xml", headers={"Accept": "application/xml"})
         if resp.status_code in (404, 410):
             raise BoardGone(f"successfactors: sitemap.xml HTTP {resp.status_code}")

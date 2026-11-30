@@ -11,6 +11,7 @@ from __future__ import annotations
 from .. import dates
 from ..http import BoardGone, FetchError, json_of
 from ..models import Fetcher, Job, Listing
+from ..places import normalize_workplace
 
 PAGE = 200
 MAX_PAGES = 100
@@ -34,7 +35,7 @@ class OracleCloud(Fetcher):
         active = [s["SiteNumber"] for s in items if s.get("StatusCode") in (None, "ORA_ACTIVE")]
         return list(dict.fromkeys(active or [s["SiteNumber"] for s in items] or ["CX_1"]))
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = board.lower().split("/")[0]
         jobs: dict[str, Job] = {}
         complete = True
@@ -65,11 +66,12 @@ class OracleCloud(Fetcher):
                         location="; ".join(dict.fromkeys(l for l in locs if l)),
                         posted_at=posted, description_html=text or None,
                         needs_detail=len(text) < DETAIL_MIN,
+                        workplace=normalize_workplace((r.get("WorkplaceTypeCode") or "").replace("ORA_", "") or r.get("WorkplaceType")),
                     )
                 if not reqs or (page + 1) * PAGE >= total:
                     break
-                if all_old:
-                    complete = False
+                if all_old or (known is not None and reqs and all(str(r["Id"]) in known for r in reqs)):
+                    complete = False  # newest first: the rest is older or already seen
                     break
         return Listing(list(jobs.values()), complete=complete)
 

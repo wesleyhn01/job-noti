@@ -4,7 +4,8 @@ import unittest
 import requests
 
 from jobnoti.config import load_config
-from jobnoti.notify import DiscordWebhook, Notification, NotifyError, parse_user_ids
+from jobnoti.notify import DiscordWebhook, Notification, NotifyError, payload
+from jobnoti.profiles import resolve_mentions
 
 from helpers import make_response
 
@@ -15,7 +16,8 @@ def note(**kw):
     base = dict(title="Software Engineer", url="https://capitalone.wd12.myworkdayjobs.com/en-US/Capital_One/job/x", company="Capital One",
                 summary="Builds and maintains cloud-based payment APIs for the card platform.",
                 requirements="3+ yrs · Python, AWS · BS in CS · Secret clearance", salary="$120k–$150k/yr",
-                posted="Nov 28, 2026 9:14 AM ET · 2 days ago", location="McLean, VA", category="Software", sort_key=0)
+                posted="Nov 28, 2026 9:14 AM ET · 2 days ago", location="McLean, VA", category="Software", sort_key=0,
+                workplace="hybrid", profiles=["Virginia SWE"], mentions=["111", "222"])
     base.update(kw)
     return Notification(**base)
 
@@ -45,14 +47,13 @@ class NotifyTest(unittest.TestCase):
             "**Salary:** $120k–$150k/yr",
             "**Posted:** Nov 28, 2026 9:14 AM ET · 2 days ago",
         ])
-        self.assertEqual(e["footer"]["text"], "McLean, VA · Software")
+        self.assertEqual(e["footer"]["text"], "McLean, VA · Hybrid · Virginia SWE")
 
     def test_salary_line_omitted_when_missing(self):
         self.assertNotIn("Salary", note(salary=None).embed()["description"])
 
     def test_payload_mentions_and_allowed_mentions(self):
-        hook = DiscordWebhook(URL, ["111", "222"], session=FakeSession([]))
-        p = hook.payload(note())
+        p = payload(note())
         self.assertEqual(p["content"], "<@111> <@222>")
         self.assertEqual(p["allowed_mentions"], {"parse": [], "users": ["111", "222"]})
         self.assertEqual(len(p["embeds"]), 1)
@@ -61,10 +62,10 @@ class NotifyTest(unittest.TestCase):
         import os
         os.environ["DISCORD_USER_IDS"] = "333, <@444>,not-an-id"
         try:
-            self.assertEqual(load_config("config.yaml")["mention_user_ids"], ["333", "444"])
+            self.assertEqual(load_config("config.yaml", None)["mention_user_ids"], ["333", "444"])
         finally:
             del os.environ["DISCORD_USER_IDS"]
-        self.assertEqual(parse_user_ids([555, "555", "666"]), ["555", "666"])
+        self.assertEqual(resolve_mentions([555, "555", "666"]), ["555", "666"])
 
     def test_429_retry_after(self):
         sleeps = []
@@ -72,7 +73,7 @@ class NotifyTest(unittest.TestCase):
             make_response(URL, 429, {"message": "You are being rate limited.", "retry_after": 1.5, "global": False}),
             make_response(URL, 200, {"id": "1"}, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "2"}),
         ])
-        hook = DiscordWebhook(URL, [], session=s, sleep=sleeps.append)
+        hook = DiscordWebhook(URL, session=s, sleep=sleeps.append)
         hook.send(note())
         self.assertEqual(len(s.posts), 2)
         self.assertAlmostEqual(sleeps[0], 1.75)
@@ -80,24 +81,29 @@ class NotifyTest(unittest.TestCase):
 
     def test_errors_never_contain_the_webhook_url(self):
         s = FakeSession([requests.ConnectionError(f"Max retries exceeded with url: {URL}")] * 6)
-        hook = DiscordWebhook(URL, [], session=s, sleep=lambda x: None)
+        hook = DiscordWebhook(URL, session=s, sleep=lambda x: None)
         with self.assertRaises(NotifyError) as cm:
             hook.send(note())
         self.assertNotIn("SECRET", str(cm.exception))
         self.assertNotIn("webhooks", str(cm.exception))
         s = FakeSession([make_response(URL, 404, {"message": "Unknown Webhook", "code": 10015})])
         with self.assertRaises(NotifyError) as cm:
-            DiscordWebhook(URL, [], session=s).send(note())
+            DiscordWebhook(URL, session=s).send(note())
         self.assertNotIn("SECRET", str(cm.exception))
 
     def test_rejects_non_discord_url(self):
         with self.assertRaises(NotifyError) as cm:
-            DiscordWebhook("https://example.com/hook?secret=1", [])
+            DiscordWebhook("https://example.com/hook?secret=1")
         self.assertNotIn("secret=1", str(cm.exception))
 
     def test_dry_run_text_hides_user_ids(self):
-        text = note().render_text(2)
+        text = note().render_text({"111": "@user1", "222": "@user2"})
         self.assertTrue(text.endswith("@user1 @user2"))
+        self.assertNotIn("111", text)
+
+    def test_also_in_line(self):
+        n = note(also=[("Plano, TX", "https://x/2")])
+        self.assertIn("**Also in:** [Plano, TX](https://x/2)", n.embed()["description"])
 
 
 if __name__ == "__main__":

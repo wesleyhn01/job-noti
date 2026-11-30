@@ -184,7 +184,7 @@ def qualification_text(blocks: list[Block]) -> str:
 # --- summary -----------------------------------------------------------------------------------
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9“\"(])")
-_ABBREV_END = re.compile(r"\b(e\.g|i\.e|etc|vs|inc|ltd|co|corp|jr|sr|u\.s|dr|mr|ms|no|approx)\.$", re.I)
+_ABBREV_END = re.compile(r"\b(e\.g|i\.e|etc|vs|inc|ltd|co|corp|jr|sr|u\.s|dr|mr|ms|no|approx)\.$|(?<![\w.])[A-Z]\.$", re.I)
 
 
 def sentences(text: str) -> list[str]:

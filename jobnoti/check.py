@@ -13,7 +13,7 @@ from .http import Blocked, BoardGone, FetchError
 
 def check_boards(cfg: dict, boards: list[Board], http, log=print) -> list[dict]:
     fetchers = make_fetchers(http, cfg)
-    titles = TitleFilter(cfg["title_filters"], cfg.get("title_exclude"))
+    titles = TitleFilter(cfg["categories"], cfg.get("title_exclude"))
 
     def one(b: Board) -> dict:
         t0 = time.monotonic()

@@ -1,21 +1,28 @@
-"""Salary and requirements extracted from a job description by regex (no AI)."""
+"""Salary and requirements extracted from a job description by regex (no AI).
+
+Both are kept as structured values (so profiles can filter on them) and rendered for the alert:
+Salary(120000, 150000, "USD", "year").text() -> "$120k–$150k/yr"
+Requirements(...).line() -> "3+ yrs · Python, AWS · BS in CS · Secret clearance"
+"""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 
 from .textutil import content_blocks, html_blocks, qualification_text
 
-# --- salary formatting -------------------------------------------------------------------------
+# --- salary ------------------------------------------------------------------------------------
 
 CURRENCY_SYMBOL = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$", "AUD": "A$", "INR": "₹", "JPY": "¥", "NZD": "NZ$", "SGD": "S$"}
 SYMBOL_CURRENCY = {"$": "USD", "€": "EUR", "£": "GBP", "₹": "INR", "¥": "JPY"}
 UNIT_SUFFIX = {"hour": "/hr", "day": "/day", "week": "/wk", "month": "/mo", "year": "/yr"}
+PER_YEAR = {"hour": 2080, "day": 260, "week": 52, "month": 12, "year": 1}
 
 
 def normalize_unit(unit: str | None) -> str | None:
     if not unit:
         return None
-    u = unit.lower()
+    u = str(unit).lower()
     for key, words in (
         ("hour", ("hour", "hr", "hourly", "wage")),
         ("day", ("day", "daily")),
@@ -37,21 +44,43 @@ def _amount(v: float, unit: str) -> str:
     return f"{v:,.2f}"
 
 
-def format_salary(lo: float | None, hi: float | None, currency: str | None = "USD", unit: str | None = None) -> str | None:
-    """(120000, 150000, 'USD', 'year') -> '$120k–$150k/yr'."""
-    vals = [float(v) for v in (lo, hi) if v not in (None, "", 0, "0")]
+@dataclass(frozen=True)
+class Salary:
+    lo: float
+    hi: float
+    currency: str = "USD"
+    unit: str = "year"
+
+    def text(self) -> str:
+        sym = CURRENCY_SYMBOL.get(self.currency)
+        fmt = (lambda a: f"{sym}{a}") if sym else (lambda a: f"{self.currency} {a}")  # noqa: E731
+        lo, hi = fmt(_amount(self.lo, self.unit)), fmt(_amount(self.hi, self.unit))
+        return (lo if self.lo == self.hi else f"{lo}–{hi}") + UNIT_SUFFIX.get(self.unit, "")
+
+    def annual_usd(self) -> tuple[float, float] | None:
+        """(low, high) per year in USD; None for other currencies (no exchange rates are guessed)."""
+        if self.currency != "USD":
+            return None
+        k = PER_YEAR.get(self.unit, 1)
+        return self.lo * k, self.hi * k
+
+
+def make_salary(lo, hi, currency: str | None = "USD", unit: str | None = None) -> Salary | None:
+    """Build a Salary from raw numbers; zero/empty bounds are ignored, the unit is inferred when absent."""
+    vals = []
+    for v in (lo, hi):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f > 0:
+            vals.append(f)
     if not vals:
         return None
     lo_v, hi_v = min(vals), max(vals)
     unit = normalize_unit(unit) or ("hour" if hi_v < 500 else "year")
-    cur = (currency or "USD").upper()
-    sym = CURRENCY_SYMBOL.get(cur)
-    fmt = (lambda a: f"{sym}{a}") if sym else (lambda a: f"{cur} {a}")
-    text = fmt(_amount(lo_v, unit)) if lo_v == hi_v else f"{fmt(_amount(lo_v, unit))}–{fmt(_amount(hi_v, unit))}"
-    return text + UNIT_SUFFIX.get(unit, "")
+    return Salary(lo_v, hi_v, (currency or "USD").upper(), unit)
 
-
-# --- salary from text --------------------------------------------------------------------------
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"
 _CUR_PRE = r"(?P<@cur>US\$|CA\$|C\$|A\$|\$|€|£|USD\s?|CAD\s?|EUR\s?|GBP\s?)"
@@ -95,25 +124,23 @@ def _plausible(lo: float, hi: float, unit: str | None) -> bool:
     return 15_000 <= lo <= 2_000_000
 
 
-def salary_from_text(text: str) -> str | None:
+def salary_from_text(text: str) -> Salary | None:
     """Find a pay range in free text ('$120,000 - $150,000', '$55/hr', 'USD 140K–180K')."""
     if not text:
         return None
-    candidates: list[tuple[int, str]] = []
+    candidates: list[tuple[int, Salary]] = []
     for line in text.splitlines():
         for m in _RANGE_RE.finditer(line):
             if not (m.group("acur") or m.group("bcur")):
                 continue
-            ctx = line[max(0, m.start() - 80) : m.end() + 40]
             if NOT_PAY.search(line[m.end() : m.end() + 12]):
                 continue
             lo, hi = _to_float(m.group("anum"), m.group("ak") or m.group("bk")), _to_float(m.group("bnum"), m.group("bk"))
             unit = normalize_unit(m.group("unit"))
             if not _plausible(lo, hi, unit):
                 continue
-            cur = _cur_code(m.group("acur") or m.group("bcur"))
-            score = 2 if PAY_CONTEXT.search(ctx) else 1
-            candidates.append((score, format_salary(lo, hi, cur, unit)))
+            ctx = line[max(0, m.start() - 80) : m.end() + 40]
+            candidates.append((2 if PAY_CONTEXT.search(ctx) else 1, make_salary(lo, hi, _cur_code(m.group("acur") or m.group("bcur")), unit)))
         if not candidates:
             for m in _SINGLE_RE.finditer(line):
                 unit = normalize_unit(m.group("unit"))
@@ -122,7 +149,7 @@ def salary_from_text(text: str) -> str | None:
                 v = _to_float(m.group("anum"), m.group("ak"))
                 if NOT_PAY.search(line[m.end() : m.end() + 12]) or not _plausible(v, v, unit):
                     continue
-                candidates.append((1, format_salary(v, v, _cur_code(m.group("acur")), unit)))
+                candidates.append((1, make_salary(v, v, _cur_code(m.group("acur")), unit)))
     if not candidates:
         return None
     candidates.sort(key=lambda c: -c[0])
@@ -148,7 +175,8 @@ def _num(s: str | None) -> int | None:
     return int(s) if s.isdigit() else WORD_NUM.get(s)
 
 
-def years_of_experience(text: str) -> str | None:
+def years_required(text: str) -> tuple[int, int | None] | None:
+    """First 'N+ years' / 'N-M years' of experience: (N, M or None)."""
     for m in YEARS_RE.finditer(text):
         after = text[m.end() : m.end() + 70]
         before = text[max(0, m.start() - 40) : m.start()]
@@ -159,9 +187,7 @@ def years_of_experience(text: str) -> str | None:
         a, b = _num(m.group("a")), _num(m.group("b"))
         if a is None or a > 30 or a == 0:
             continue
-        if b and b > a and b <= 40:
-            return f"{a}–{b} yrs"
-        return f"{a}+ yrs"
+        return (a, b) if b and a < b <= 40 else (a, None)
     return None
 
 
@@ -186,23 +212,15 @@ FIELDS = [
 
 
 def degree(text: str) -> str | None:
-    levels = []
-    first_pos = None
-    for name, rx in DEGREE_LEVELS:
-        m = rx.search(text)
-        if m:
-            levels.append((m.start(), name))
+    levels = sorted((m.start(), name) for name, rx in DEGREE_LEVELS if (m := rx.search(text)))
     if not levels:
         return None
-    levels.sort()
-    first_pos = levels[0][0]
-    names = [n for _, n in levels]
     order = ["Associate", "BS", "MS", "PhD"]
-    names = sorted(set(names), key=order.index)
+    names = sorted({n for _, n in levels}, key=order.index)
     if "BS" in names and "Associate" in names:
         names.remove("Associate")
     label = names[0] if len(names) == 1 else "/".join(names[:2])
-    window = text[first_pos : first_pos + 160]
+    window = text[levels[0][0] : levels[0][0] + 160]
     for short, rx in FIELDS:
         if re.search(rx, window, re.I):
             return f"{label} in {short}"
@@ -213,19 +231,17 @@ CLEARANCES = [
     ("TS/SCI w/ Poly", re.compile(r"\bTS\s?/\s?SCI\b[^.\n]{0,60}\b(poly|polygraph)\b|\b(full[- ]scope|ci|counterintelligence)[- ]poly", re.I)),
     ("TS/SCI", re.compile(r"\bTS\s?[/-]\s?SCI\b|top secret\s?/\s?sci|top secret[^.\n]{0,20}\bSCI\b", re.I)),
     ("Top Secret", re.compile(r"\btop[- ]secret\b", re.I)),
-    ("Secret", re.compile(r"\b(active|current|interim|dod|existing)\s+secret\b|\bsecret\b[^.\n]{0,25}\bclearance|clearance[^.\n]{0,30}\bsecret\b", re.I)),
+    ("Secret clearance", re.compile(r"\b(active|current|interim|dod|existing)\s+secret\b|\bsecret\b[^.\n]{0,25}\bclearance|clearance[^.\n]{0,30}\bsecret\b", re.I)),
     ("Public Trust", re.compile(r"\bpublic trust\b", re.I)),
     ("Polygraph", re.compile(r"\bpolygraph\b", re.I)),
 ]
+# Public Trust is a suitability check, not a security clearance: `clearance: exclude` keeps those jobs.
+SECURITY_CLEARANCES = {"TS/SCI w/ Poly", "TS/SCI", "Top Secret", "Secret clearance", "Polygraph"}
 
 
 def clearance(text: str) -> str | None:
     for name, rx in CLEARANCES:
         if rx.search(text):
-            if name == "Secret":
-                return "Secret clearance"
-            if name == "Polygraph":
-                return "Polygraph"
             return name
     return None
 
@@ -256,26 +272,38 @@ class SkillMatcher:
         return [h[2] for h in hits[:limit]]
 
 
-def requirements_line(description_html: str | None, skills: SkillMatcher, max_len: int = 150, max_skills: int = 4) -> str:
+@dataclass
+class Requirements:
+    years: tuple[int, int | None] | None = None
+    degree: str | None = None
+    skills: list[str] = field(default_factory=list)
+    clearance: str | None = None
+
+    @property
+    def min_years(self) -> int | None:
+        return self.years[0] if self.years else None
+
+    def line(self, max_len: int = 150) -> str:
+        yrs = None
+        if self.years:
+            a, b = self.years
+            yrs = f"{a}–{b} yrs" if b else f"{a}+ yrs"
+        for n in range(len(self.skills), -1, -1):
+            parts = [p for p in (yrs, ", ".join(self.skills[:n]) if n else None, self.degree, self.clearance) if p]
+            line = " · ".join(parts)
+            if len(line) <= max_len:
+                return line
+        return line[: max_len - 1].rstrip() + "…"
+
+
+def requirements(description_html: str | None, skills: SkillMatcher, max_skills: int = 4) -> Requirements:
     blocks = content_blocks(html_blocks(description_html))
     full = "\n".join(b.text for b in blocks)
     quals = qualification_text(blocks)
     primary = quals or full
-    yoe = years_of_experience(primary) or (years_of_experience(full) if quals else None)
-    deg = degree(primary) or (degree(full) if quals else None)
-    skill_list = skills.find(full, max_skills)
-    clr = clearance(full)
-
-    def build(n_skills: int) -> str:
-        parts = [p for p in (yoe, ", ".join(skill_list[:n_skills]) if n_skills else None, deg, clr) if p]
-        return " · ".join(parts)
-
-    for n in range(len(skill_list), -1, -1):
-        line = build(n)
-        if len(line) <= max_len:
-            return line
-    return line[: max_len - 1].rstrip() + "…"
-
-
-def salary_for(job, description_text: str) -> str | None:
-    return job.salary or salary_from_text(description_text)
+    return Requirements(
+        years=years_required(primary) or (years_required(full) if quals else None),
+        degree=degree(primary) or (degree(full) if quals else None),
+        skills=skills.find(full, max_skills),
+        clearance=clearance(full),
+    )

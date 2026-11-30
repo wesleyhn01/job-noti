@@ -20,7 +20,7 @@ class BambooHR(Fetcher):
 
     name = "bamboohr"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         base = f"https://{board.lower()}.bamboohr.com"
         resp = self.http.get(f"{base}/careers/list", headers={"Accept": "application/json"}, allow_redirects=False)
         if resp.status_code in (404, 410) or 300 <= resp.status_code < 400:
@@ -31,11 +31,9 @@ class BambooHR(Fetcher):
         jobs = []
         for j in data["result"]:
             loc = j.get("location") or {}
-            s = _loc(loc.get("city"), loc.get("state"))
-            if j.get("isRemote"):
-                s = f"{s} (Remote)" if s else "Remote"
             jobs.append(Job(id=str(j["id"]), title=(j.get("jobOpeningName") or "").strip(), url=f"{base}/careers/{j['id']}",
-                            location=s, needs_detail=True))
+                            location=_loc(loc.get("city"), loc.get("state")), needs_detail=True,
+                            workplace="remote" if j.get("isRemote") else None))
         return Listing(jobs)
 
     def detail(self, board, job):
@@ -55,7 +53,7 @@ class Recruitee(Fetcher):
 
     name = "recruitee"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = board if "." in board else f"{board}.recruitee.com"
         data = self.http.get_json(f"https://{host}/api/offers/")
         if not isinstance(data.get("offers"), list):
@@ -63,13 +61,12 @@ class Recruitee(Fetcher):
         jobs = []
         for o in data["offers"]:
             loc = o.get("location") or _loc(o.get("city"), o.get("country"))
-            if o.get("remote") and "remote" not in (loc or "").lower():
-                loc = f"{loc} (Remote)" if loc else "Remote"
             jobs.append(Job(
                 id=str(o["id"]), title=(o.get("title") or "").strip(),
                 url=o.get("careers_url") or f"https://{host}/o/{o.get('slug') or o['id']}",
                 location=loc or "", posted_at=dates.normalize(o.get("published_at") or o.get("created_at")),
                 description_html="\n".join(x for x in (o.get("description"), o.get("requirements")) if x) or None,
+                workplace="remote" if o.get("remote") else None,
             ))
         return Listing(jobs)
 
@@ -79,7 +76,7 @@ class Breezy(Fetcher):
 
     name = "breezy"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         resp = self.http.get(f"https://{board.lower()}.breezy.hr/json", headers={"Accept": "application/json"})
         if resp.status_code in (404, 410):
             raise BoardGone("breezy: portal not found")
@@ -110,7 +107,7 @@ class Cornerstone(Fetcher):
     name = "cornerstone"
     PAGE = 50
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = f"https://{board.lower()}.csod.com"
         disc = self.http.get(f"{host}/ats/careersite/search.aspx", allow_redirects=False)
         m = re.search(r"/careersite/(\d+)/home", disc.headers.get("location", ""))

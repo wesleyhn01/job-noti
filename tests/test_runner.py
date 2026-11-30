@@ -1,26 +1,32 @@
-"""New-posting detection: seeding, diffing, errors, empty listings, age cutoff, dedupe, ordering."""
+"""New-posting detection and delivery: seeding, diffing, errors, unchanged (304) listings, age cutoff,
+profiles, dedupe, combined locations, ordering, send failures."""
 import copy
+import os
+import tempfile
 import unittest
 
 from jobnoti import dates
 from jobnoti.config import Board, load_config
-from jobnoti.http import BoardGone, FetchError
+from jobnoti.extract import make_salary
+from jobnoti.http import BoardGone, FetchError, Http
 from jobnoti.models import Fetcher, Job, Listing
 from jobnoti.notify import NotifyError
+from jobnoti.profiles import parse_profiles
 from jobnoti.runner import Runner
 from jobnoti.state import State
 
 NOW = dates.to_datetime("2026-11-30T20:00:00Z")
-CFG = load_config("config.yaml")
+BASE = load_config("config.yaml", None)  # one default profile: every category
 DESC = "<h3>About the role</h3><p>You will build payment APIs for the card platform in Python on AWS.</p><h3>Requirements</h3><ul><li>3+ years of experience</li></ul>"
 
 
 def job(i, title="Software Engineer", posted="2026-11-30T15:00:00Z", loc="McLean, VA", **kw):
-    return Job(id=str(i), title=title, url=f"https://example.com/jobs/{i}", location=loc, posted_at=posted, description_html=DESC, **kw)
+    kw.setdefault("description_html", DESC)
+    return Job(id=str(i), title=title, url=f"https://example.com/jobs/{i}", location=loc, posted_at=posted, **kw)
 
 
 class FakeFetcher(Fetcher):
-    """Serves a scripted listing per board; `detail` fills an exact date and description."""
+    """Serves a scripted listing per board; `detail` fills an exact date, description and pay."""
 
     name = "fake"
 
@@ -29,7 +35,7 @@ class FakeFetcher(Fetcher):
         self.listings = {}
         self.detail_calls = []
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         res = self.listings[board]
         if isinstance(res, Exception):
             raise res
@@ -39,10 +45,11 @@ class FakeFetcher(Fetcher):
         self.detail_calls.append(j.id)
         j.posted_at = "2026-11-29"
         j.description_html = DESC
+        j.salary = make_salary(120000, 150000)
         return j
 
 
-class RecordingNotifier:
+class Sink:
     def __init__(self, fail_titles=()):
         self.sent = []
         self.fail_titles = set(fail_titles)
@@ -56,57 +63,71 @@ class RecordingNotifier:
 class RunnerTest(unittest.TestCase):
     def setUp(self):
         self.fetcher = FakeFetcher()
-        self.boards = [Board("Capital One", "fake", "capone"), Board("Acme", "fake", "acme")]
+        self.boards = [Board("Capital One", "fake", "capone", "Financial Services"), Board("Acme", "fake", "acme", "Technology")]
         self.state = State()
+        self.cfg = {**BASE, "run_budget_minutes": 0}
 
-    def run_once(self, notifier=None, now=NOW, **kw):
-        r = Runner({**CFG, "run_budget_minutes": 0}, self.boards, self.state, http=object(), log=lambda m: None, now=now)
+    def run_once(self, notifier=None, now=NOW, profiles=None, **kw):
+        cfg = dict(self.cfg)
+        if profiles is not None:
+            cfg["profiles"] = parse_profiles({"profiles": profiles}, list(cfg["categories"]))
+        r = Runner(cfg, self.boards, self.state, http=Http(), log=lambda m: None, now=now, preview=kw.pop("preview", False))
         r.fetchers = {"fake": self.fetcher}
-        notifier = notifier or RecordingNotifier()
+        notifier = notifier or Sink()
         sent = r.run(notifier=notifier, **kw)
         return r, sent, notifier
+
+    def seed(self, capone=None, acme=None):
+        self.fetcher.listings = {"capone": capone or [job(1)], "acme": acme or [job(9)]}
+        self.run_once()
 
     def test_first_run_seeds_silently(self):
         self.fetcher.listings = {"capone": [job(1), job(2)], "acme": [job(3)]}
         r, sent, n = self.run_once()
-        self.assertEqual(sent, [])
+        self.assertEqual(n.sent, [])
         self.assertEqual(r.report.boards_seeded, 2)
-        self.assertTrue(self.state.is_seeded("fake/capone"))
         self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2"})
 
     def test_new_matching_posting_is_sent_once(self):
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(3)]}
-        self.run_once()
+        self.seed()
         self.fetcher.listings["capone"] = [job(1), job(2, "Security Engineer"), job(4, "Account Executive")]
         r, sent, n = self.run_once()
         self.assertEqual([x.title for x in n.sent], ["Security Engineer"])
         note = n.sent[0]
-        self.assertEqual(note.company, "Capital One")
-        self.assertEqual(note.category, "Cybersecurity")
+        self.assertEqual((note.company, note.category, note.profiles), ("Capital One", "Cybersecurity", ["All jobs"]))
         self.assertEqual(note.posted, "Nov 30, 2026 10:00 AM ET · 5 hours ago")
         self.assertEqual(note.summary, "You will build payment APIs for the card platform in Python on AWS.")
         self.assertEqual(note.requirements, "3+ yrs · Python, AWS")
         rec = self.state.jobs["fake/capone#2"]
-        self.assertEqual(rec["status"], "notified")
-        self.assertEqual(rec["posted_at"], "2026-11-30T15:00:00Z")
+        self.assertEqual((rec["status"], rec["posted_at"], rec["profiles"]), ("notified", "2026-11-30T15:00:00Z", ["All jobs"]))
         first_seen = rec["first_seen"]
-        # same listing again: nothing new, first_seen unchanged
         r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))
         self.assertEqual(n.sent, [])
         self.assertEqual(self.state.jobs["fake/capone#2"]["first_seen"], first_seen)
 
     def test_errors_and_empty_listings_never_close_jobs(self):
-        self.fetcher.listings = {"capone": [job(1), job(2), job(3)], "acme": [job(9)]}
-        self.run_once()
+        self.seed(capone=[job(1), job(2), job(3)])
         before = dict(self.state.seen["fake/capone"])
         for failure in (FetchError("HTTP 503"), BoardGone("HTTP 404"), []):
             self.fetcher.listings["capone"] = failure
-            r, sent, n = self.run_once()
+            self.run_once()
             self.assertEqual(self.state.seen["fake/capone"], before)
         self.assertEqual(self.state.boards["fake/capone"]["status"], "suspect")
-        # board comes back: the old jobs are not announced again
         self.fetcher.listings["capone"] = [job(1), job(2), job(3)]
         r, sent, n = self.run_once()
+        self.assertEqual(n.sent, [])
+
+    def test_unchanged_listing_keeps_ids_fresh(self):
+        self.seed(capone=[job(1), job(2)])
+        self.fetcher.listings["capone"] = Listing([], unchanged=True)
+        later = dates.to_datetime("2026-12-20T20:00:00Z")
+        r, sent, n = self.run_once(now=later)
+        self.assertEqual(r.report.boards_unchanged, 1)
+        self.assertEqual(self.state.seen["fake/capone"], {"1": "2026-12-20", "2": "2026-12-20"})
+        # 40 days on, still unchanged: nothing aged out, so nothing is announced again later
+        self.run_once(now=dates.to_datetime("2027-01-09T20:00:00Z"))
+        self.fetcher.listings["capone"] = [job(1), job(2)]
+        r, sent, n = self.run_once(now=dates.to_datetime("2027-01-10T20:00:00Z"))
         self.assertEqual(n.sent, [])
 
     def test_gone_boards_back_off(self):
@@ -115,44 +136,77 @@ class RunnerTest(unittest.TestCase):
             self.run_once()
         r, sent, n = self.run_once()
         self.assertEqual(r.report.boards_skipped, 1)
-        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-08T20:00:00Z"))  # weekly recheck
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-08T20:00:00Z"))
         self.assertEqual(r.report.boards_skipped, 0)
 
     def test_old_postings_skipped_and_fallback_to_first_seen(self):
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9)]}
-        self.run_once()
+        self.seed()
         self.fetcher.listings["capone"] = [job(1), job(2, posted="2026-11-10T12:00:00Z"), job(3, posted=None)]
         r, sent, n = self.run_once()
         self.assertEqual([x.url for x in n.sent], ["https://example.com/jobs/3"])
         self.assertEqual(r.report.skipped_old, 1)
-        self.assertEqual(n.sent[0].posted, "Nov 30, 2026 3:00 PM ET · 1 minute ago")  # no date: first_seen (now)
+        self.assertEqual(n.sent[0].posted, "Nov 30, 2026 3:00 PM ET · 1 minute ago")  # no date: first seen (now)
 
-    def test_details_only_for_new_matching_postings(self):
-        self.fetcher.listings = {"capone": [job(1, needs_detail=True)], "acme": [job(9)]}
-        self.run_once()
+    def test_details_only_when_some_profile_may_want_it(self):
+        self.seed(capone=[job(1, needs_detail=True)])
         self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True),
-                                           job(3, "Account Executive", needs_detail=True)]
-        r, sent, n = self.run_once()
-        self.assertEqual(self.fetcher.detail_calls, ["2"])
+                                           job(3, "Account Executive", needs_detail=True),
+                                           job(4, "Data Engineer", loc="Austin, TX", needs_detail=True)]
+        r, sent, n = self.run_once(profiles=[{"name": "VA", "locations": ["VA"]}])
+        self.assertEqual(self.fetcher.detail_calls, ["2"])  # 3: title, 4: location, rejected from the listing
         self.assertEqual(n.sent[0].posted, "Nov 29, 2026 · 1 day ago")  # detail gave a bare date
+        self.assertEqual(n.sent[0].salary, "$120k–$150k/yr")
 
-    def test_duplicate_company_title_location_within_7_days(self):
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9)]}
-        self.run_once()
-        self.fetcher.listings["capone"] = [job(1), job(2), job(3)]  # 2 and 3: same title + location
+    def test_profiles_share_one_message(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Senior Software Engineer", description_html=DESC + "<p>$130,000 - $160,000 per year</p>"),
+                                           job(3, "Data Engineer", loc="Austin, TX", description_html=DESC + "<p>Salary: $90,000 - $100,000</p>"),
+                                           job(4, "IT Support Specialist", loc="Reston, VA", description_html=DESC + "<p>$25/hr</p>")]
+        os.environ["P2_IDS"] = "222"
+        try:
+            r, sent, n = self.run_once(profiles=[
+                {"name": "Virginia SWE", "categories": ["Software"], "title_include": ["software (engineer|developer)"], "locations": ["VA"], "mention": ["111"]},
+                {"name": "Tech 115K+", "min_salary": "115k", "unknown_salary": "exclude", "mention": ["$P2_IDS"]},
+            ])
+        finally:
+            del os.environ["P2_IDS"]
+        self.assertEqual([(x.title, x.profiles, x.mentions) for x in n.sent],
+                         [("Senior Software Engineer", ["Virginia SWE", "Tech 115K+"], ["111", "222"])])
+        self.assertEqual(r.report.matched["Tech 115K+"], 1)
+        self.assertEqual(r.report.rejected["Tech 115K+"]["salary"], 2)  # $90-100k, and $25/hr = $52k
+        self.assertEqual(r.report.rejected["Virginia SWE"]["title"], 2)  # Data Engineer, IT Support: title is checked first
+
+    def test_same_role_in_several_cities_is_one_message(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer", loc="New York, NY", posted="2026-11-30T16:00:00Z"),
+                                           job(3, "Data Engineer", loc="Plano, TX", posted="2026-11-30T15:00:00Z"),
+                                           job(4, "Data Engineer", loc="McLean, VA", posted="2026-11-30T17:00:00Z")]
         r, sent, n = self.run_once()
         self.assertEqual(len(n.sent), 1)
-        self.assertEqual(r.report.skipped_dup, 1)
+        m = n.sent[0]
+        self.assertEqual(m.location, "Plano, TX")  # the earliest is the main one
+        self.assertEqual(m.also, [("New York, NY", "https://example.com/jobs/2"), ("McLean, VA", "https://example.com/jobs/4")])
+        self.assertIn("**Also in:** [New York, NY](https://example.com/jobs/2)", m.embed()["description"])
+        self.assertTrue(all(self.state.jobs[f"fake/capone#{i}"]["status"] == "notified" for i in (2, 3, 4)))
+        self.cfg["combine_locations"] = False
+        self.fetcher.listings["acme"] = [job(9), job(10, "SRE", loc="A, NY"), job(11, "SRE", loc="B, NY")]
+        r, sent, n = self.run_once()
+        self.assertEqual(len(n.sent), 2)
+
+    def test_duplicate_company_title_location_within_7_days(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2), job(3)]  # 2 and 3: same title + location
+        r, sent, n = self.run_once()
+        self.assertEqual((len(n.sent), r.report.skipped_dup), (1, 1))
         self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4)]  # reposted 2 days later
         r, sent, n = self.run_once(now=dates.to_datetime("2026-12-02T20:00:00Z"))
         self.assertEqual(n.sent, [])
         self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4), job(5, posted="2026-12-09T15:00:00Z")]
-        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-09T20:00:00Z"))  # 9 days later: new again
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-09T20:00:00Z"))
         self.assertEqual(len(n.sent), 1)
 
     def test_sent_in_posting_date_order(self):
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9)]}
-        self.run_once()
+        self.seed()
         self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer", posted="2026-11-30T18:00:00Z"),
                                            job(3, "Network Engineer", posted="2026-11-28T09:00:00Z")]
         self.fetcher.listings["acme"] = [job(9), job(10, "SOC Analyst", posted="2026-11-29")]
@@ -160,36 +214,23 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x.title for x in n.sent], ["Network Engineer", "SOC Analyst", "Data Engineer"])
 
     def test_failed_send_is_retried_next_run(self):
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9)]}
-        self.run_once()
+        self.seed()
         self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
-        r, sent, n = self.run_once(RecordingNotifier(fail_titles={"Data Engineer"}))
+        r, sent, n = self.run_once(Sink(fail_titles={"Data Engineer"}))
         self.assertEqual(r.report.send_failed, 1)
         r, sent, n = self.run_once()
         self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
 
-    def test_location_filter(self):
-        cfg_state = self.state
-        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9)]}
-        self.run_once()
-        self.fetcher.listings["capone"] = [job(1), job(2, loc="Bangalore, India"), job(3, "Data Engineer")]
-        r = Runner({**CFG, "run_budget_minutes": 0, "location_exclude": ["India"]}, self.boards, cfg_state, http=object(), log=lambda m: None, now=NOW)
-        r.fetchers = {"fake": self.fetcher}
-        n = RecordingNotifier()
-        r.run(notifier=n)
-        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
-
-    def test_dry_run_preview_without_seed(self):
-        self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z")], "acme": [job(9, "Accountant")]}
-        r, sent, n = self.run_once(dry_run=True, no_seed=True, limit=1)
-        self.assertEqual([x.title for x in sent], ["Software Engineer"])  # most recent one
+    def test_preview_without_state(self):
+        self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],
+                                 "acme": [job(9, "Accountant")]}
+        r, sent, n = self.run_once(dry_run=True, preview=True, limit=1)
+        self.assertEqual([x.title for x in sent], ["Software Engineer"])  # the most recent; undated job 3 left out
         self.assertEqual(n.sent, [])
 
 
 class StateTest(unittest.TestCase):
     def test_roundtrip_and_prune(self):
-        import os
-        import tempfile
         s = State()
         s.mark_seen("greenhouse/x", ["1", "2"], dates.to_datetime("2026-10-01T00:00:00Z"))
         s.mark_seen("greenhouse/x", ["2"], NOW)

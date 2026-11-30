@@ -1,10 +1,12 @@
-# job-noti configuration. Secrets do NOT go here: DISCORD_WEBHOOK_URL and DISCORD_USER_IDS are
-# read from the environment (GitHub Actions secrets).
+# job-noti settings that rarely change. What gets sent to whom lives in profiles.yaml.
+# Secrets do NOT go here: DISCORD_WEBHOOK_URL and DISCORD_USER_IDS come from the environment
+# (GitHub Actions secrets). Check your edits with `python -m jobnoti validate`.
 
 # --- Discord ----------------------------------------------------------------------------------
-# Users pinged in each alert (Discord user ids: Settings > Advanced > Developer Mode, then right-click
-# a user > Copy User ID). The DISCORD_USER_IDS env var (comma-separated) overrides this list.
+# Users pinged in each alert unless a profile sets its own `mention` (Discord user ids: Settings >
+# Advanced > Developer Mode, then right-click a user > Copy User ID). DISCORD_USER_IDS overrides this.
 mention_user_ids: []
+combine_locations: true   # one message per role: the same company + title in several cities is combined
 
 # --- Display ----------------------------------------------------------------------------------
 timezone: America/New_York
@@ -15,13 +17,15 @@ max_skills: 4
 
 # --- What counts as new -----------------------------------------------------------------------
 max_age_days: 14          # skip postings older than this (by posted date, else first seen)
-dedupe_days: 7            # same company + title + location within this window = one posting
+dedupe_days: 7            # same company + title + location within this window = one posting (all profiles)
 seen_retention_days: 30   # forget a job id this long after it last appeared in its listing
 
-# --- Title filter -----------------------------------------------------------------------------
-# A title matches when any pattern of a category matches (case-insensitive regex, searched anywhere
-# in the title) and no title_exclude pattern matches. The first matching category is shown in the alert.
-title_filters:
+# --- Title categories -------------------------------------------------------------------------
+# Profiles pick categories by name (profiles.yaml `categories`). A title is in a category when any of
+# its patterns matches (case-insensitive regex, anywhere in the title) and no title_exclude pattern
+# matches. A title can be in several categories ("Security Software Engineer"). Add your own
+# categories here (e.g. "Data") and use them in profiles.
+categories:
   Software:
     - '\bsoftware\b.{0,40}\b(engineer|engineering|developer|development|architect|dev)\b'
     - '\b(application|applications|web|game|graphics)\s+(engineer|developer)\b'
@@ -67,14 +71,6 @@ title_exclude:
   - '\b(mechanical|electrical) engineer'
   - '\bnurs(e|es|ing)\b'
   - '(?<!device )(?<!kernel )(?<!software )\bdrivers?\b'
-
-# --- Location filter (optional) ---------------------------------------------------------------
-# Case-insensitive regexes on the location text. A posting with no location on the listing passes.
-# Example: US only plus remote
-#   location_include: ['United States', '\bUSA?\b', ', [A-Z]{2}\b', 'Remote']
-#   location_exclude: ['India', 'Philippines']
-location_include: []
-location_exclude: []
 
 # --- Requirements line: skills ----------------------------------------------------------------
 # Plain names match case-insensitively as whole words. Use {name, pattern, case_sensitive} for

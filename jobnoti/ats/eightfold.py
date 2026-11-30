@@ -16,6 +16,7 @@ from urllib.parse import quote
 from .. import dates
 from ..http import BoardGone, FetchError, json_of
 from ..models import Fetcher, Job, Listing
+from ..places import normalize_workplace
 
 PAGE = 10
 MAX_PAGES = 300
@@ -49,7 +50,7 @@ class Eightfold(Fetcher):
                 return m.group(1)
         raise FetchError("eightfold: company domain not found on the careers page (set eightfold_domains in config.yaml)")
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         base = f"https://{board}.eightfold.ai"
         domain = self._domain(board)
         q = f"domain={quote(domain)}"
@@ -102,6 +103,7 @@ class Eightfold(Fetcher):
                 posted_at=dates.normalize(p.get("t_create")),
                 description_html=p.get("job_description") or None,
                 needs_detail=not p.get("job_description"),
+                workplace=normalize_workplace(p.get("work_location_option")),
                 extra={"pcsx": False},
             )
 

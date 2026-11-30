@@ -62,7 +62,7 @@ def parse_cards(page_html: str) -> list[Job]:
 class Icims(Fetcher):
     name = "icims"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = f"{board.lower()}.icims.com"
         resp = self.http.get(f"https://{host}/sitemap.xml", headers={"Accept": "application/xml"}, allow_redirects=False)
         if resp.status_code == 200 and "<urlset" in resp.text[:500]:

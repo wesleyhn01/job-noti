@@ -31,7 +31,7 @@ def _lenient_unquote(s: str) -> str:
 class Taleo(Fetcher):
     name = "taleo"
 
-    def list_jobs(self, board, cutoff_days=None):
+    def list_jobs(self, board, cutoff_days=None, known=None):
         host = f"https://{board.lower()}.taleo.net"
         resp = self.http.get(f"{host}/careersection/jobsearch.ftl?lang=en", headers={"Accept": "text/html"})
         if resp.status_code in (404, 410):
