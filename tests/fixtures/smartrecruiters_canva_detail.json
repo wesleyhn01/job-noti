@@ -1,0 +1,154 @@
+{
+ "id": "6000000001610686",
+ "name": "Strategic Account Executive, Benelux (Dutch speaking)",
+ "uuid": "9f9957c8-6561-4753-8ccc-0273666d3387",
+ "jobId": "bbef7d50-2f61-4d9c-94b8-2c7eae2a97a0",
+ "jobAdId": "c8af18f2-ef72-4631-94eb-abefe842a06a",
+ "defaultJobAd": false,
+ "refNumber": "R103149",
+ "company": {
+  "name": "Canva",
+  "identifier": "Canva"
+ },
+ "location": {
+  "city": "London",
+  "region": "England",
+  "country": "gb",
+  "remote": false,
+  "hybrid": true,
+  "latitude": "51.5072178",
+  "longitude": "-0.1275862",
+  "fullLocation": "London, England, United Kingdom"
+ },
+ "customField": [
+  {
+   "fieldId": "651ba508aac0da4b9cbd91cb",
+   "fieldLabel": "Worker type",
+   "valueId": "d588c41a446c11de98360015c5e6daf6",
+   "valueLabel": "Employee"
+  },
+  {
+   "fieldId": "67db425d21ec03315da962cb",
+   "fieldLabel": "Org",
+   "valueId": "552b243cafd4100169ad594c750c0000",
+   "valueLabel": "Go To Market"
+  },
+  {
+   "fieldId": "651b8b8aaac0da4b9cbd91c9",
+   "fieldLabel": "Recruitment type",
+   "valueId": "2c2d396a-3d34-4286-8196-61a215221fd5",
+   "valueLabel": "Permanent"
+  },
+  {
+   "fieldId": "651ba0b93066d20abe11145b",
+   "fieldLabel": "Specialty",
+   "valueId": "220b5c7e743d01c7acafdaa7b8008513",
+   "valueLabel": "Sales & Success"
+  },
+  {
+   "fieldId": "651b8bc23066d20abe111459",
+   "fieldLabel": "Supergroup",
+   "valueId": "d7055559fd68100169cd0af372c80000",
+   "valueLabel": "Sales & Success"
+  },
+  {
+   "fieldId": "651ba1c7aac0da4b9cbd91ca",
+   "fieldLabel": "Role level",
+   "valueId": "S4",
+   "valueLabel": "S4"
+  },
+  {
+   "fieldId": "651b99e25ddc3c31d9224321",
+   "fieldLabel": "Group",
+   "valueId": "d72904e5618a1000e76b6ad1a9e80000",
+   "valueLabel": "EMEA Sales"
+  },
+  {
+   "fieldId": "651ba171eec5b66729429433",
+   "fieldLabel": "Subspecialty",
+   "valueId": "220b5c7e743d01c4f25814f4b7000713",
+   "valueLabel": "Account Management"
+  },
+  {
+   "fieldId": "COUNTRY",
+   "fieldLabel": "Country/Region",
+   "valueId": "fr",
+   "valueLabel": "France"
+  },
+  {
+   "fieldId": "6514d94a9c140e09b2e649f5",
+   "fieldLabel": "Brands",
+   "valueId": "default",
+   "valueLabel": "Canva"
+  },
+  {
+   "fieldId": "651b8a7b58759b40ab8abd45",
+   "fieldLabel": "Employment type",
+   "valueId": "01ca83be4eaa01d34208432ca5005301",
+   "valueLabel": "Permanent"
+  },
+  {
+   "fieldId": "651b8e51da1ddb62f488492c",
+   "fieldLabel": "Subgroup",
+   "valueId": "d72904e5618a1000e76b99a27a9b0000",
+   "valueLabel": "EMEA Strategic Sales"
+  },
+  {
+   "fieldId": "651ba22058759b40ab8abd46",
+   "fieldLabel": "Time type",
+   "valueId": "2ca83e80de45013371c1658ff3029500",
+   "valueLabel": "Full time"
+  }
+ ],
+ "releasedDate": "2026-11-26T13:59:32.204Z",
+ "creator": {
+  "name": "",
+  "avatarUrl": ""
+ },
+ "postingUrl": "https://jobs.smartrecruiters.com/Canva/6000000001610686-strategic-account-executive-benelux-dutch-speaking-",
+ "applyUrl": "https://jobs.smartrecruiters.com/Canva/6000000001610686-strategic-account-executive-benelux-dutch-speaking-?oga=true",
+ "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/Canva/publication/9f9957c8-6561-4753-8ccc-0273666d3387?dcr_ci=Canva",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": ""
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p><strong>Join the team redefining how the world experiences design.</strong></p><p>Hey, g'day, mabuhay, kia ora, 你好, hallo, bonjour, vítejte!</p><p>Thanks for stopping by. We know job ads can feel a bit formulaic sometimes, but we promise Canva is anything but. If you're drawn to what we're building and you see yourself in this role, we'd love to hear from you.</p><p><strong>What You'd Be Doing in This Role</strong></p><p>You'll join our Strategic Account Executive team within Canva Enterprise. You'll be identifying, securing and developing accounts across the Benelux region to help organisations consolidate design, content production and collaboration under one secure, centralised account. You'll work in multiple languages: Dutch and/or French with customers across Belgium, the Netherlands and Luxembourg as well as English as Canva's global working language.</p><p>At the moment, this role is focused on:</p><ul><li>Owning account planning — using a data-driven approach to identify and reach out to potential customers across Belgium, the Netherlands and Luxembourg likely to benefit from Canva's products, analysing market landscapes, trends and dynamics to translate high-level plans into targeted sales activity</li><li>Managing pipeline and driving revenue growth — keeping pipeline, revenue forecasts and sales activity current in Salesforce for maximum efficiency and visibility</li><li>Leading with a customer-centric mindset — using compelling storytelling and vision transfer, presented through a creative lens, to guide customers on a journey that feels personalised and right for them</li><li>Being a genuine product expert — exhibiting a deep love for Canva's product and an ability to sell creative solutions that address customers' unique problems, while gathering customer feedback and market insight to help shape the Product roadmap</li><li>Fostering long-term relationships — building lasting partnerships both with customers and with internal cross-functional teams (Product, Engineering, Post-Sales, Customer Success)</li><li>Bringing chaos to clarity — simplifying complex situations into digestible, customer-ready stories and materials using Canva's own worksuite (presentations, docs and more)</li></ul><p><strong>You're Probably a Match If:</strong></p><ul><li>You're fluent in Dutch, French and English, spoken and written, and comfortable running customer meetings and negotiations in all three</li><li>You have 8+ years of full-cycle selling experience across a range of customers, from medium-sized businesses to large corporations. For this Strategic role, we're looking for experience with large named accounts in the Benelux market, ideally within a technology company, with a demonstrated history of top performance</li><li>You have proven success managing a full sales cycle, including prospecting with a focus on new logo attainment</li><li>You're a pro at navigating complexity — understanding and addressing complex business challenges and crafting solutions to match</li><li>You've got a talent for creating detailed plans that cover all the bases within intricate organisations</li><li>You've got the skills to captivate an audience, especially in face-to-face meetings with multiple key stakeholders, and you're happy to travel across the Benelux region to meet customers</li><li>You've got a track record of leading successful, complex negotiations</li><li>You're comfortable navigating uncertainty and can keep up in a fast-paced environment</li></ul><p><strong>About the Team</strong></p><p>You'll be joining Sales &amp; Success, the team behind Canva's go-to-market engine, supporting Canva Enterprise with the mission to empower every organisation to design. Canva Enterprise lets organisations consolidate design, content production and collaboration tools under one secure and centralised account — from whiteboards to docs, to presentations and our AI platform Magic Studio. We work with colleagues across the board, from Product to Marketing, all in support of our sales team. As we branch out into new markets and develop fresh Enterprise solutions, we're crafting something truly unique. Together, we're redesigning work.</p><p><strong>What's in It for You?</strong></p><p>Canva has grown hugely over the last few years, but we're only just getting started. Here's a taste of what's on offer:</p><ul><li>Equity packages — so you share in Canva's success</li><li>Inclusive parental leave policy that supports all parents &amp; carers</li><li>An annual Vibe &amp; Thrive allowance to support your wellbeing, social connection, office setup &amp; more</li><li>Flexible leave options that empower you to be a force for good, take time to recharge and support you personally</li></ul><p><strong>Other stuff to know</strong></p><p>We make hiring decisions based on your experience, skills and passion, as well as how you can enhance Canva and our culture. When you apply, please tell us the pronouns you use and any reasonable adjustments you may need during the interview process.</p><p>We celebrate all types of skills and backgrounds at Canva, so even if you don't feel like your skills quite match what's listed above — we still want to hear from you!</p><p>Please note that interviews are conducted virtually.</p>"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": ""
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": ""
+   }
+  }
+ },
+ "active": true,
+ "visibility": "PUBLIC",
+ "industry": {
+  "id": "computer_software",
+  "label": "Computer Software"
+ },
+ "function": {
+  "id": "sales",
+  "label": "Sales"
+ },
+ "experienceLevel": {
+  "id": "not_applicable",
+  "label": "Not Applicable"
+ },
+ "typeOfEmployment": {
+  "id": "permanent",
+  "label": "Full-time"
+ },
+ "language": {
+  "code": "en",
+  "label": "English",
+  "labelNative": "English (US)"
+ }
+}

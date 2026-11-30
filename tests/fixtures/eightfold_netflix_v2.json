@@ -1,0 +1,87 @@
+{
+ "count": 3,
+ "domain": "netflix.com",
+ "positions": [
+  {
+   "id": 790298014263,
+   "name": "AI Engineer 6 - AI Foundation & Tooling, Ads Platform",
+   "posting_name": "AI Engineer 6 - AI Foundation & Tooling, Ads Platform",
+   "location": "Los Gatos,California,United States of America",
+   "locations": [
+    "Los Gatos,California,United States of America"
+   ],
+   "hot": 1,
+   "department": "Data & Insights",
+   "business_unit": "Streaming",
+   "t_update": 1779148800,
+   "t_create": 1721692800,
+   "ats_job_id": "AJRT30201",
+   "display_job_id": "AJRT30201",
+   "type": "ATS",
+   "id_locale": "AJRT30201-en-US",
+   "job_description": "",
+   "locale": "en-US",
+   "stars": 0,
+   "medallionProgram": null,
+   "location_flexibility": null,
+   "work_location_option": "onsite",
+   "canonicalPositionUrl": "https://explore.jobs.netflix.net/careers/job/790298014263",
+   "isPrivate": false
+  },
+  {
+   "id": 790319816118,
+   "name": "Manager, Talent Tech Engineering",
+   "posting_name": "Manager, Talent Tech Engineering",
+   "location": "Los Angeles,California,United States of America",
+   "locations": [
+    "Los Angeles,California,United States of America",
+    "Los Gatos,California,United States of America"
+   ],
+   "hot": 0,
+   "department": "Engineering",
+   "business_unit": "Streaming",
+   "t_update": 1796070886,
+   "t_create": 1795996800,
+   "ats_job_id": "JR43895",
+   "display_job_id": "JR43895",
+   "type": "ATS",
+   "id_locale": "JR43895-en-US",
+   "job_description": "",
+   "locale": "en-US",
+   "stars": 0,
+   "medallionProgram": null,
+   "location_flexibility": null,
+   "work_location_option": "remote_local",
+   "canonicalPositionUrl": "https://explore.jobs.netflix.net/careers/job/790319816118",
+   "isPrivate": false
+  },
+  {
+   "id": 790319816796,
+   "name": "Software Engineer 5 - Ads Account Foundations",
+   "posting_name": "Software Engineer 5 - Ads Account Foundations",
+   "location": "Los Gatos,California,United States of America",
+   "locations": [
+    "Los Gatos,California,United States of America",
+    "New York,New York,United States of America",
+    "Los Angeles,California,United States of America"
+   ],
+   "hot": 0,
+   "department": "Engineering",
+   "business_unit": "Streaming",
+   "t_update": 1796070886,
+   "t_create": 1795996800,
+   "ats_job_id": "JR43897",
+   "display_job_id": "JR43897",
+   "type": "ATS",
+   "id_locale": "JR43897-en-US",
+   "job_description": "",
+   "locale": "en-US",
+   "stars": 0,
+   "medallionProgram": null,
+   "location_flexibility": null,
+   "work_location_option": "onsite",
+   "canonicalPositionUrl": "https://explore.jobs.netflix.net/careers/job/790319816796",
+   "isPrivate": false
+  }
+ ]
+}

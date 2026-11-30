@@ -1,0 +1,144 @@
+"""Run state, kept as one JSON file (on the `state` branch in GitHub Actions).
+
+{
+  "version": 1,
+  "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, last_checked}},
+  "seen":   {"greenhouse/discord": {"<job id>": "<last seen date>"}},   # every listed id, for new-posting detection
+  "jobs":   {"greenhouse/discord#<job id>": {first_seen, posted_at, title, company, location, url, category, status, notified_at}},
+  "recent": {"<company|title|location>": "<notified at>"}               # 7-day duplicate window
+}
+
+`jobs` holds only title-matching postings found after a board was seeded. `first_seen` is written once.
+Ids that stop appearing are kept for `seen_retention_days` (default 30) so a posting that blinks out
+for a run (API glitch) is not announced again when it comes back; errors and suspicious empty
+listings never touch `seen`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from datetime import timedelta
+
+from . import dates
+
+VERSION = 1
+
+
+def job_key(board_key: str, job_id: str) -> str:
+    return f"{board_key}#{job_id}"
+
+
+def dedupe_key(company: str, title: str, location: str) -> str:
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()  # noqa: E731
+    return f"{norm(company)}|{norm(title)}|{norm(location)}"
+
+
+class State:
+    def __init__(self, data: dict | None = None):
+        data = data or {}
+        self.boards: dict = data.get("boards", {})
+        self.seen: dict = data.get("seen", {})
+        self.jobs: dict = data.get("jobs", {})
+        self.recent: dict = data.get("recent", {})
+
+    # -- io --------------------------------------------------------------------------------------
+    @classmethod
+    def load(cls, path: str) -> "State":
+        if not path or not os.path.exists(path):
+            return cls()
+        with open(path, encoding="utf-8") as f:
+            text = f.read().strip()
+        return cls(json.loads(text) if text else {})
+
+    def to_dict(self) -> dict:
+        return {"version": VERSION, "updated_at": dates.iso(dates.utcnow()), "boards": self.boards,
+                "seen": self.seen, "jobs": self.jobs, "recent": self.recent}
+
+    def save(self, path: str) -> None:
+        d = os.path.dirname(os.path.abspath(path))
+        os.makedirs(d, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".state-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, path)
+
+    # -- boards ----------------------------------------------------------------------------------
+    def board(self, key: str) -> dict:
+        return self.boards.setdefault(key, {})
+
+    def is_seeded(self, key: str) -> bool:
+        return bool(self.boards.get(key, {}).get("seeded_at"))
+
+    def should_skip_gone(self, key: str, now, gone_after: int = 3, recheck_days: int = 7) -> bool:
+        b = self.boards.get(key) or {}
+        if b.get("status") != "gone" or int(b.get("gone_streak") or 0) < gone_after:
+            return False
+        last = dates.to_datetime(b.get("last_checked"))
+        return bool(last and now - last < timedelta(days=recheck_days))
+
+    def record_error(self, key: str, status: str, message: str, now) -> None:
+        b = self.board(key)
+        b["status"] = status
+        b["error"] = message[:300]
+        b["last_checked"] = dates.iso(now)
+        if status == "gone":
+            b["gone_streak"] = int(b.get("gone_streak") or 0) + 1
+        else:
+            b["fail_streak"] = int(b.get("fail_streak") or 0) + 1
+
+    def record_ok(self, key: str, count: int, now, status: str = "ok", note: str = "") -> None:
+        b = self.board(key)
+        b.update(status=status, last_checked=dates.iso(now), fail_streak=0, gone_streak=0)
+        b["error"] = note or None
+        if status == "ok":
+            b["last_ok"] = dates.iso(now)
+            b["last_count"] = count
+
+    # -- seen ids --------------------------------------------------------------------------------
+    def seen_ids(self, key: str) -> dict:
+        return self.seen.setdefault(key, {})
+
+    def mark_seen(self, key: str, ids, now) -> None:
+        today = now.date().isoformat()
+        s = self.seen_ids(key)
+        for i in ids:
+            s[str(i)] = today
+
+    def prune_seen(self, key: str, now, retention_days: int) -> int:
+        cutoff = (now - timedelta(days=retention_days)).date().isoformat()
+        s = self.seen.get(key) or {}
+        old = [i for i, d in s.items() if d < cutoff]
+        for i in old:
+            del s[i]
+        return len(old)
+
+    # -- matched jobs ----------------------------------------------------------------------------
+    def record_job(self, key: str, now, **fields) -> dict:
+        rec = self.jobs.get(key)
+        if rec is None:
+            rec = self.jobs[key] = {"first_seen": dates.iso(now)}
+        for k, v in fields.items():
+            if k == "first_seen":
+                continue  # written once
+            if v is not None:
+                rec[k] = v
+        return rec
+
+    def first_seen(self, key: str) -> str | None:
+        return (self.jobs.get(key) or {}).get("first_seen")
+
+    def recently_notified(self, dkey: str, now, window_days: int) -> bool:
+        at = dates.to_datetime(self.recent.get(dkey))
+        return bool(at and now - at < timedelta(days=window_days))
+
+    def mark_notified(self, dkey: str, now) -> None:
+        self.recent[dkey] = dates.iso(now)
+
+    def prune(self, now, jobs_days: int = 60, dedupe_days: int = 7) -> None:
+        for k in [k for k, v in self.recent.items() if (dates.age_days(v, now) or 0) > dedupe_days]:
+            del self.recent[k]
+        for k in [k for k, v in self.jobs.items() if (dates.age_days(v.get("first_seen"), now) or 0) > jobs_days]:
+            del self.jobs[k]

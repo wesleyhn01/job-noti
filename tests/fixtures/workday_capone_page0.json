@@ -1,0 +1,36 @@
+{
+ "total": 3,
+ "jobPostings": [
+  {
+   "title": "Senior Data Analyst - Global Payment Network",
+   "externalPath": "/job/Houston-TX/Senior-Data-Analyst---Global-Payment-Network_R1003241-1",
+   "timeType": "Full time",
+   "locationsText": "Houston, TX",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "R1003241"
+   ]
+  },
+  {
+   "title": "Full-stack Engineer 4, Shopping Tech (Remote - Eligible)",
+   "externalPath": "/job/McLean-VA/Full-stack-Engineer-4--Shopping-Tech--Remote---Eligible-_R1006647-1",
+   "timeType": "Full time",
+   "locationsText": "2 Locations",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "R1006647"
+   ]
+  },
+  {
+   "title": "Full Stack Engineer 5 (Sr. Manger IC/ Sr. Lead)",
+   "externalPath": "/job/Richmond-VA/Full-Stack-Engineer-5--Sr-Manger-IC--Sr-Lead-_R1006506-1",
+   "timeType": "Full time",
+   "locationsText": "2 Locations",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "R1006506"
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

@@ -1,0 +1,1902 @@
+# Boards to watch, grouped by Sector / Sub-sector. Edit by hand.
+# Generated from data/companies_master.csv by `python -m jobnoti gen-companies` (rows whose
+# "companies.yaml entry" is filled and Status is "Live (jobs on Nov 29)" or "Confirmed").
+#
+# Each entry: company (shown in alerts) and board (ats/board-id). Add `enabled: false` to pause one.
+# 911 boards.
+
+Technology:
+  Big Tech & Internet:
+    - company: Adobe Inc.
+      board: workday/adobe.wd5.myworkdayjobs.com
+    - company: Airbnb
+      board: greenhouse/airbnb
+    - company: Bloomberg
+      board: workday/bloomberg.wd1.myworkdayjobs.com
+    - company: Booking Holdings
+      board: jibe/jobs.booking.com
+    - company: Cisco
+      board: workday/cisco.wd5.myworkdayjobs.com
+    - company: Discord
+      board: greenhouse/discord
+    - company: DoorDash
+      board: greenhouse/doordashusa
+    - company: Dropbox
+      board: greenhouse/dropbox
+    - company: eBay Inc.
+      board: workday/ebay.wd5.myworkdayjobs.com
+    - company: Instacart
+      board: greenhouse/instacart
+    - company: Intel
+      board: workday/intel.wd1.myworkdayjobs.com
+    - company: Lyft
+      board: greenhouse/lyft
+    - company: Netflix
+      board: eightfold/netflix
+    - company: Nvidia
+      board: workday/nvidia.wd5.myworkdayjobs.com
+    - company: Pinterest
+      board: greenhouse/pinterest
+    - company: Reddit
+      board: greenhouse/reddit
+    - company: Salesforce
+      board: workday/salesforce.wd12.myworkdayjobs.com
+    - company: Snap
+      board: workday/snapchat.wd1.myworkdayjobs.com
+    - company: Spotify
+      board: lever/spotify
+  Cloud, Data & AI:
+    - company: Abridge
+      board: ashby/abridge
+    - company: Alation
+      board: workday/alation.wd503.myworkdayjobs.com
+    - company: Anthropic
+      board: greenhouse/anthropic
+    - company: Anyscale
+      board: ashby/anyscale
+    - company: C3 AI
+      board: greenhouse/c3iot
+    - company: Character.AI
+      board: ashby/character
+    - company: Cloudera
+      board: workday/cloudera.wd5.myworkdayjobs.com
+    - company: Cloudflare
+      board: greenhouse/cloudflare
+    - company: Cockroach Labs
+      board: greenhouse/cockroachlabs
+    - company: Cognition
+      board: ashby/cognition
+    - company: Cohere
+      board: ashby/cohere
+    - company: Collibra
+      board: greenhouse/collibra
+    - company: CoreWeave
+      board: greenhouse/coreweave
+    - company: Crusoe
+      board: ashby/crusoe
+    - company: Cursor
+      board: ashby/cursor
+    - company: Databricks
+      board: greenhouse/databricks
+    - company: Datadog
+      board: greenhouse/datadog
+    - company: Dataiku
+      board: greenhouse/dataiku
+    - company: Decagon
+      board: ashby/decagon
+    - company: Elastic
+      board: greenhouse/elastic
+    - company: ElevenLabs
+      board: ashby/elevenlabs
+    - company: Fastly
+      board: greenhouse/fastly
+    - company: Figure AI
+      board: greenhouse/figureai
+    - company: Fivetran
+      board: greenhouse/fivetran
+    - company: GitLab
+      board: greenhouse/gitlab
+    - company: Glean
+      board: greenhouse/gleanwork
+    - company: GoDaddy
+      board: greenhouse/godaddy
+    - company: Grafana Labs
+      board: greenhouse/grafanalabs
+    - company: Harvey
+      board: ashby/harvey
+    - company: Hugging Face
+      board: workable/huggingface
+    - company: Imbue
+      board: greenhouse/imbue
+    - company: Lambda
+      board: ashby/lambda
+    - company: Mercor
+      board: ashby/mercor
+    - company: Mixpanel
+      board: greenhouse/mixpanel
+    - company: Modal
+      board: ashby/modal
+    - company: MongoDB
+      board: greenhouse/mongodb
+    - company: Netlify
+      board: greenhouse/netlify
+    - company: OpenAI
+      board: ashby/openai
+    - company: Perplexity
+      board: ashby/perplexity
+    - company: Physical Intelligence
+      board: ashby/physicalintelligence
+    - company: Pinecone
+      board: ashby/pinecone
+    - company: PlanetScale
+      board: greenhouse/planetscale
+    - company: Poolside
+      board: ashby/poolside
+    - company: PostHog
+      board: ashby/posthog
+    - company: Render
+      board: ashby/render
+    - company: Replit
+      board: ashby/replit
+    - company: Runway
+      board: ashby/runway
+    - company: Scale AI
+      board: greenhouse/scaleai
+    - company: Sentry
+      board: ashby/sentry
+    - company: Sierra
+      board: ashby/sierra
+    - company: Sigma Computing
+      board: greenhouse/sigmacomputing
+    - company: Snorkel AI
+      board: greenhouse/snorkelai
+    - company: Snowflake
+      board: ashby/snowflake
+    - company: Stability AI
+      board: greenhouse/stabilityai
+    - company: Starburst
+      board: greenhouse/starburst
+    - company: Supabase
+      board: ashby/supabase
+    - company: Synthesia
+      board: ashby/synthesia
+    - company: Together AI
+      board: greenhouse/togetherai
+    - company: Vercel
+      board: greenhouse/vercel
+    - company: Writer
+      board: ashby/writer
+    - company: xAI
+      board: greenhouse/xai
+  Consumer Internet & Marketplaces:
+    - company: Calm
+      board: greenhouse/calm
+    - company: Carvana
+      board: greenhouse/carvana
+    - company: Chewy
+      board: phenom/careers.chewy.com
+    - company: Coursera
+      board: greenhouse/coursera
+    - company: Deliveroo
+      board: ashby/deliveroo
+    - company: Duolingo
+      board: greenhouse/duolingo
+    - company: Etsy
+      board: workday/etsy.wd5.myworkdayjobs.com
+    - company: Eventbrite
+      board: greenhouse/eventbriteinc
+    - company: Expedia Group
+      board: workday/expedia.wd108.myworkdayjobs.com
+    - company: Faire
+      board: greenhouse/faire
+    - company: GoFundMe
+      board: greenhouse/gofundme
+    - company: Gopuff
+      board: lever/gopuff
+    - company: Kickstarter
+      board: greenhouse/kickstarter
+    - company: Match Group
+      board: lever/matchgroup
+    - company: Medium
+      board: greenhouse/medium
+    - company: Nextdoor
+      board: greenhouse/nextdoor
+    - company: OpenTable
+      board: greenhouse/opentable
+    - company: Patreon
+      board: ashby/patreon
+    - company: Peloton
+      board: greenhouse/peloton
+    - company: Quora
+      board: ashby/quora
+    - company: SeatGeek
+      board: greenhouse/seatgeek
+    - company: Strava
+      board: ashby/strava
+    - company: Substack
+      board: ashby/substack
+    - company: Turo
+      board: workday/turo.wd12.myworkdayjobs.com
+    - company: Wolt
+      board: greenhouse/wolt
+    - company: Yelp
+      board: phenom/www.yelp.careers
+    - company: Zillow
+      board: workday/zillow.wd5.myworkdayjobs.com
+  Enterprise Software:
+    - company: 8x8
+      board: workday/8x8inc.wd5.myworkdayjobs.com
+    - company: Airtable
+      board: greenhouse/airtable
+    - company: Anaplan
+      board: greenhouse/anaplan
+    - company: Appian
+      board: greenhouse/appian
+    - company: Asana
+      board: greenhouse/asana
+    - company: Atlassian
+      board: jibe/join.atlassian.com
+    - company: Attentive
+      board: greenhouse/attentive
+    - company: Autodesk
+      board: workday/autodesk.wd1.myworkdayjobs.com
+    - company: Benchling
+      board: ashby/benchling
+    - company: Bentley Systems
+      board: workday/bentley.wd503.myworkdayjobs.com
+    - company: Blackbaud
+      board: workday/blackbaud.wd1.myworkdayjobs.com
+    - company: Braze
+      board: greenhouse/braze
+    - company: Cadence Design Systems
+      board: workday/cadence.wd1.myworkdayjobs.com
+    - company: Canva
+      board: smartrecruiters/Canva
+    - company: ClickUp
+      board: ashby/clickup
+    - company: Cohesity
+      board: workday/cohesity.wd5.myworkdayjobs.com
+    - company: Commvault
+      board: greenhouse/commvault
+    - company: Constellation Software
+      board: greenhouse/constellationsoftwareinc
+    - company: DocuSign
+      board: jibe/careers.docusign.com
+    - company: Figma
+      board: greenhouse/figma
+    - company: Five9
+      board: greenhouse/five9
+    - company: Genesys
+      board: workday/genesys.wd1.myworkdayjobs.com
+    - company: GitHub
+      board: jibe/www.github.careers
+    - company: Gong
+      board: greenhouse/gongio
+    - company: Guidewire
+      board: workday/guidewire.wd5.myworkdayjobs.com
+    - company: Gusto
+      board: greenhouse/gusto
+    - company: Intercom
+      board: greenhouse/intercom
+    - company: Ironclad
+      board: ashby/ironcladhq
+    - company: Klaviyo
+      board: greenhouse/klaviyo
+    - company: Lattice
+      board: greenhouse/lattice
+    - company: Linear
+      board: ashby/linear
+    - company: Lucid Software
+      board: greenhouse/lucidsoftware
+    - company: Medallia
+      board: jibe/jobs.medallia.com
+    - company: New Relic
+      board: greenhouse/newrelic
+    - company: Notion
+      board: ashby/notion
+    - company: OpenText
+      board: phenom/careers.opentext.com
+    - company: Outreach
+      board: lever/outreach
+    - company: PagerDuty
+      board: greenhouse/pagerduty
+    - company: Procore
+      board: workday/procore.wd12.myworkdayjobs.com
+    - company: PTC Inc.
+      board: workday/ptc.wd1.myworkdayjobs.com
+    - company: Q2
+      board: workday/q2ebanking.wd5.myworkdayjobs.com
+    - company: Qualtrics
+      board: greenhouse/qualtrics
+    - company: Red Hat
+      board: workday/redhat.wd5.myworkdayjobs.com
+    - company: RingCentral
+      board: workday/ringcentral.wd1.myworkdayjobs.com
+    - company: Rubrik
+      board: greenhouse/rubrik
+    - company: Samsara
+      board: greenhouse/samsara
+    - company: ServiceNow
+      board: smartrecruiters/ServiceNow
+    - company: ServiceTitan
+      board: workday/servicetitan.wd1.myworkdayjobs.com
+    - company: Shopify
+      board: smartrecruiters/Shopify
+    - company: Smartsheet
+      board: greenhouse/smartsheet
+    - company: Squarespace
+      board: greenhouse/squarespace
+    - company: Trimble Inc.
+      board: workday/trimble.wd1.myworkdayjobs.com
+    - company: Twilio
+      board: greenhouse/twilio
+    - company: UKG
+      board: eightfold/ukg
+    - company: Verkada
+      board: greenhouse/verkada
+    - company: Watershed
+      board: greenhouse/watershed
+    - company: Workday, Inc.
+      board: workday/workday.wd5.myworkdayjobs.com
+    - company: Workiva
+      board: workday/workiva.wd503.myworkdayjobs.com
+    - company: Yext
+      board: greenhouse/yext
+    - company: Zendesk
+      board: workday/zendesk.wd1.myworkdayjobs.com
+    - company: Zoom
+      board: workday/zoom.wd5.myworkdayjobs.com
+    - company: Zoominfo
+      board: greenhouse/zoominfo
+  Semiconductors & Hardware:
+    - company: Advanced Micro Devices
+      board: jibe/careers.amd.com
+    - company: Amphenol
+      board: dayforce/amphenol
+    - company: Analog Devices
+      board: workday/analogdevices.wd1.myworkdayjobs.com
+    - company: Applied Materials
+      board: workday/amat.wd1.myworkdayjobs.com
+    - company: Arista Networks
+      board: smartrecruiters/AristaNetworks
+    - company: Arrow Electronics
+      board: workday/arrow.wd1.myworkdayjobs.com
+    - company: Avnet
+      board: workday/avnet.wd1.myworkdayjobs.com
+    - company: Broadcom
+      board: workday/broadcom.wd1.myworkdayjobs.com
+    - company: Ciena
+      board: workday/ciena.wd5.myworkdayjobs.com
+    - company: Entegris
+      board: workday/entegris.wd1.myworkdayjobs.com
+    - company: Extreme Networks
+      board: lever/extremenetworks
+    - company: Garmin
+      board: jibe/careers.garmin.com
+    - company: GlobalFoundries
+      board: workday/globalfoundries.wd1.myworkdayjobs.com
+    - company: Hewlett Packard Enterprise
+      board: workday/hpe.wd5.myworkdayjobs.com
+    - company: HP Inc.
+      board: workday/hp.wd5.myworkdayjobs.com
+    - company: Ingram Micro
+      board: workday/ingrammicro.wd5.myworkdayjobs.com
+    - company: Jabil
+      board: workday/jabil.wd5.myworkdayjobs.com
+    - company: Keysight Technologies
+      board: jibe/careers.keysight.com
+    - company: KLA Corporation
+      board: workday/kla.wd1.myworkdayjobs.com
+    - company: Lam Research
+      board: eightfold/lamresearch
+    - company: Logitech
+      board: workday/logitech.wd5.myworkdayjobs.com
+    - company: Lumentum
+      board: workday/lumentum.wd5.myworkdayjobs.com
+    - company: Marvell Technology
+      board: workday/marvell.wd1.myworkdayjobs.com
+    - company: Micron Technology
+      board: workday/micron.wd1.myworkdayjobs.com
+    - company: Monolithic Power Systems
+      board: workday/monolithicpower.wd12.myworkdayjobs.com
+    - company: Motorola Solutions
+      board: workday/motorolasolutions.wd5.myworkdayjobs.com
+    - company: NCR Atleos
+      board: workday/ncratleos.wd1.myworkdayjobs.com
+    - company: NCR Voyix
+      board: workday/ncr.wd1.myworkdayjobs.com
+    - company: NetApp
+      board: eightfold/netapp
+    - company: Pure Storage
+      board: greenhouse/purestorage
+    - company: Qnity Electronics
+      board: phenom/careers.qnityelectronics.com
+    - company: Qualcomm
+      board: eightfold/qualcomm
+    - company: Samsung Semiconductor
+      board: greenhouse/samsungsemiconductor
+    - company: Sandisk
+      board: smartrecruiters/Sandisk
+    - company: SiFive
+      board: workday/sifive.wd1.myworkdayjobs.com
+    - company: SK hynix America
+      board: greenhouse/skhynixamerica
+    - company: TD SYNNEX
+      board: phenom/careers.tdsynnex.com
+    - company: Western Digital
+      board: smartrecruiters/WesternDigital
+    - company: Zebra Technologies
+      board: eightfold/zebra
+
+Cybersecurity:
+  Security Services & MSSPs:
+    - company: Arctic Wolf
+      board: workday/arcticwolf.wd1.myworkdayjobs.com
+    - company: Bishop Fox
+      board: greenhouse/bishopfox
+    - company: Coalfire
+      board: lever/coalfire
+    - company: Expel
+      board: greenhouse/expel
+    - company: Huntress
+      board: greenhouse/huntress
+    - company: Optiv
+      board: workday/optiv.wd5.myworkdayjobs.com
+    - company: ReliaQuest
+      board: workday/reliaquest.wd5.myworkdayjobs.com
+    - company: Trail of Bits
+      board: workable/trailofbits
+  Security Vendors:
+    - company: 1Password
+      board: ashby/1password
+    - company: Abnormal Security
+      board: greenhouse/abnormalsecurity
+    - company: Axonius
+      board: greenhouse/axonius
+    - company: Bugcrowd
+      board: greenhouse/bugcrowd
+    - company: Chainguard
+      board: greenhouse/chainguard
+    - company: Claroty
+      board: comeet/Claroty
+    - company: Cribl
+      board: greenhouse/cribl
+    - company: CrowdStrike
+      board: workday/crowdstrike.wd5.myworkdayjobs.com
+    - company: CyberArk
+      board: smartrecruiters/Cyberark1
+    - company: Cyera
+      board: comeet/cyera
+    - company: Darktrace
+      board: workday/darktrace.wd3.myworkdayjobs.com
+    - company: Dragos
+      board: greenhouse/dragos
+    - company: Drata
+      board: ashby/drata
+    - company: HackerOne
+      board: ashby/hackerone
+    - company: Netskope
+      board: greenhouse/netskope
+    - company: Okta, Inc.
+      board: greenhouse/okta
+    - company: Palo Alto Networks
+      board: workday/paloaltonetworks.wd5.myworkdayjobs.com
+    - company: Ping Identity
+      board: greenhouse/pingidentity
+    - company: Proofpoint
+      board: workday/proofpoint.wd5.myworkdayjobs.com
+    - company: Qualys
+      board: workday/qualys.wd5.myworkdayjobs.com
+    - company: Recorded Future
+      board: greenhouse/recordedfuture
+    - company: SailPoint
+      board: workday/sailpoint.wd1.myworkdayjobs.com
+    - company: Snyk
+      board: workday/snyk.wd103.myworkdayjobs.com
+    - company: Sophos
+      board: lever/sophos
+    - company: Tanium
+      board: greenhouse/tanium
+    - company: Tenable
+      board: greenhouse/tenableinc
+    - company: Trellix
+      board: workday/trellix.wd1.myworkdayjobs.com
+    - company: Vanta
+      board: ashby/vanta
+    - company: Verisign
+      board: greenhouse/verisign
+    - company: Zscaler
+      board: greenhouse/zscaler
+
+Financial Services:
+  Asset & Wealth Management:
+    - company: Ameriprise Financial
+      board: workday/ameriprise.wd5.myworkdayjobs.com
+    - company: BlackRock
+      board: workday/blackrock.wd1.myworkdayjobs.com
+    - company: Blackstone Inc.
+      board: workday/blackstone.wd1.myworkdayjobs.com
+    - company: Brookfield
+      board: workday/brookfield.wd5.myworkdayjobs.com
+    - company: Dimensional Fund Advisors
+      board: workday/dimensional.wd5.myworkdayjobs.com
+    - company: Fidelity Investments
+      board: workday/fmr.wd1.myworkdayjobs.com
+    - company: Franklin Resources
+      board: workday/franklintempleton.wd5.myworkdayjobs.com
+    - company: General Atlantic
+      board: greenhouse/generalatlantic
+    - company: Invesco
+      board: workday/invesco.wd1.myworkdayjobs.com
+    - company: LPL Financial
+      board: workday/lplfinancial.wd1.myworkdayjobs.com
+    - company: MFS
+      board: workday/mfs.wd1.myworkdayjobs.com
+    - company: Neuberger Berman
+      board: workday/nb.wd1.myworkdayjobs.com
+    - company: PIMCO
+      board: workday/pimco.wd1.myworkdayjobs.com
+    - company: Sequoia Capital
+      board: ashby/sequoia
+    - company: State Street Corporation
+      board: workday/statestreet.wd1.myworkdayjobs.com
+    - company: T. Rowe Price
+      board: workday/troweprice.wd5.myworkdayjobs.com
+    - company: TIAA
+      board: workday/tiaa.wd1.myworkdayjobs.com
+    - company: Vanguard
+      board: workday/vanguard.wd5.myworkdayjobs.com
+    - company: Wellington Management
+      board: workday/wellington.wd5.myworkdayjobs.com
+  Banks & Card Issuers:
+    - company: Ally Financial
+      board: workable/ally
+    - company: America First CU
+      board: icims/careers-americafirst
+    - company: Associated Bank
+      board: workday/associatedbank.wd1.myworkdayjobs.com
+    - company: Bank of America
+      board: workday/ghr.wd1.myworkdayjobs.com
+    - company: Barclays
+      board: workday/barclays.wd3.myworkdayjobs.com
+    - company: BBVA
+      board: workday/bbva.wd3.myworkdayjobs.com
+    - company: BECU
+      board: workday/becu.wd1.myworkdayjobs.com
+    - company: BMO
+      board: workday/bmo.wd3.myworkdayjobs.com
+    - company: BOK Financial
+      board: successfactors/jobs.bokf.com
+    - company: Capital One
+      board: workday/capitalone.wd12.myworkdayjobs.com
+    - company: CIBC
+      board: workday/cibc.wd3.myworkdayjobs.com
+    - company: Citigroup
+      board: workday/citi.wd5.myworkdayjobs.com
+    - company: Deutsche Bank
+      board: workday/db.wd3.myworkdayjobs.com
+    - company: East West Bank
+      board: icims/careers-eastwestbank
+    - company: Fifth Third Bancorp
+      board: workday/fifththird.wd5.myworkdayjobs.com
+    - company: First Citizens BancShares
+      board: icims/firstcitizens
+    - company: Flagstar
+      board: workday/flagstar.wd5.myworkdayjobs.com
+    - company: FNB Corp
+      board: workday/fnbcorp.wd501.myworkdayjobs.com
+    - company: Frost Bank
+      board: workday/frostbank.wd5.myworkdayjobs.com
+    - company: Fulton Bank
+      board: jibe/careers.fultonbank.com
+    - company: Hancock Whitney
+      board: workday/hancockwhitney.wd5.myworkdayjobs.com
+    - company: HSBC
+      board: eightfold/hsbc
+    - company: Huntington Bancshares
+      board: workday/huntington.wd12.myworkdayjobs.com
+    - company: ING
+      board: workday/ing.wd3.myworkdayjobs.com
+    - company: JPMorgan Chase
+      board: oraclecloud/jpmc.fa.oraclecloud.com
+    - company: KeyCorp
+      board: workday/keybank.wd5.myworkdayjobs.com
+    - company: M&T Bank
+      board: workday/mtb.wd5.myworkdayjobs.com
+    - company: Mizuho
+      board: workday/mizuho.wd1.myworkdayjobs.com
+    - company: Mountain America CU
+      board: workday/macu.wd5.myworkdayjobs.com
+    - company: MUFG
+      board: dayforce/mufg
+    - company: Old National Bank
+      board: icims/careers-oldnational
+    - company: PNC Financial Services
+      board: workday/pnc.wd5.myworkdayjobs.com
+    - company: RBC
+      board: workday/rbc.wd3.myworkdayjobs.com
+    - company: Regions Financial Corporation
+      board: workday/regions.wd5.myworkdayjobs.com
+    - company: Santander US
+      board: workday/santander.wd3.myworkdayjobs.com
+    - company: SchoolsFirst FCU
+      board: workday/schoolsfirstfcu.wd115.myworkdayjobs.com
+    - company: Scotiabank
+      board: successfactors/jobs.scotiabank.com
+    - company: Simmons Bank
+      board: workday/simmonsbank.wd5.myworkdayjobs.com
+    - company: SouthState Bank
+      board: workday/southstatebank.wd5.myworkdayjobs.com
+    - company: Synchrony Financial
+      board: workday/synchronyfinancial.wd5.myworkdayjobs.com
+    - company: Synovus
+      board: phenom/careers.synovus.com
+    - company: TD Bank
+      board: workday/td.wd3.myworkdayjobs.com
+    - company: Texas Capital Bank
+      board: workday/texascapitalbank.wd12.myworkdayjobs.com
+    - company: Truist Financial
+      board: workday/truist.wd1.myworkdayjobs.com
+    - company: U.S. Bancorp
+      board: workday/usbank.wd1.myworkdayjobs.com
+    - company: UMB Financial
+      board: workday/umb.wd1.myworkdayjobs.com
+    - company: USAA
+      board: workday/usaa.wd1.myworkdayjobs.com
+    - company: Western Alliance
+      board: workday/westernalliancebank.wd5.myworkdayjobs.com
+    - company: Wintrust
+      board: workday/wintrust.wd1.myworkdayjobs.com
+    - company: Zions Bancorporation
+      board: taleo/zionsbancorp
+  Crypto:
+    - company: Anchorage Digital
+      board: lever/anchorage
+    - company: BitGo
+      board: greenhouse/bitgo
+    - company: Chainalysis
+      board: ashby/chainalysis-careers
+    - company: Circle
+      board: workday/circle.wd1.myworkdayjobs.com
+    - company: Coinbase
+      board: greenhouse/coinbase
+    - company: Consensys
+      board: greenhouse/consensys
+    - company: Fireblocks
+      board: greenhouse/fireblocks
+    - company: Gemini
+      board: greenhouse/gemini
+    - company: OKX
+      board: greenhouse/OKX
+    - company: Paxos
+      board: ashby/paxos
+    - company: Ripple
+      board: greenhouse/ripple
+    - company: Uniswap Labs
+      board: ashby/uniswap
+  Exchanges, Credit Bureaus & Financial Data:
+    - company: Cboe Global Markets
+      board: workday/cboe.wd1.myworkdayjobs.com
+    - company: Clearwater Analytics
+      board: workday/clearwateranalytics.wd1.myworkdayjobs.com
+    - company: CME Group
+      board: workday/cmegroup.wd1.myworkdayjobs.com
+    - company: Experian
+      board: smartrecruiters/experian
+    - company: FactSet
+      board: workday/factset.wd108.myworkdayjobs.com
+    - company: LSEG (Refinitiv)
+      board: workday/lseg.wd3.myworkdayjobs.com
+    - company: Morningstar
+      board: workday/morningstar.wd5.myworkdayjobs.com
+    - company: MSCI
+      board: icims/uscareers-msci
+    - company: Nasdaq, Inc.
+      board: workday/nasdaq.wd1.myworkdayjobs.com
+    - company: S&P Global
+      board: jibe/careers.spglobal.com
+    - company: SEI Investments
+      board: workday/seic.wd1.myworkdayjobs.com
+    - company: SS&C Technologies
+      board: workday/ssctech.wd1.myworkdayjobs.com
+    - company: TransUnion
+      board: workday/transunion.wd5.myworkdayjobs.com
+  Insurance:
+    - company: Allstate
+      board: workday/allstate.wd5.myworkdayjobs.com
+    - company: American Family Insurance
+      board: workday/amfam.wd1.myworkdayjobs.com
+    - company: American International Group
+      board: workday/aig.wd1.myworkdayjobs.com
+    - company: Aon plc
+      board: jibe/jobs.aon.com
+    - company: Assurant
+      board: workday/assurant.wd1.myworkdayjobs.com
+    - company: Athene
+      board: workday/athene.wd5.myworkdayjobs.com
+    - company: AXA XL
+      board: jibe/careers.axa.com
+    - company: CNA
+      board: workday/cna.wd1.myworkdayjobs.com
+    - company: Corebridge Financial
+      board: workday/corebridgefinancial.wd1.myworkdayjobs.com
+    - company: COUNTRY Financial
+      board: workday/countryfinancial.wd5.myworkdayjobs.com
+    - company: Equitable
+      board: taleo/equitable
+    - company: Fidelity National Financial
+      board: icims/careers-fnf
+    - company: First American Financial
+      board: workday/firstam.wd1.myworkdayjobs.com
+    - company: GEICO
+      board: workday/geico.wd1.myworkdayjobs.com
+    - company: Globe Life
+      board: workday/globelife.wd5.myworkdayjobs.com
+    - company: Guardian Life
+      board: workday/guardianlife.wd5.myworkdayjobs.com
+    - company: Hartford
+      board: workday/thehartford.wd5.myworkdayjobs.com
+    - company: Hiscox
+      board: workday/hiscox.wd3.myworkdayjobs.com
+    - company: Jackson Financial
+      board: workday/jackson.wd1.myworkdayjobs.com
+    - company: Kemper
+      board: workday/kemper.wd5.myworkdayjobs.com
+    - company: Lemonade
+      board: ashby/lemonade
+    - company: Liberty Mutual
+      board: eightfold/libertymutual
+    - company: Loews Corporation
+      board: workday/loewscorp.wd1.myworkdayjobs.com
+    - company: Manulife/John Hancock
+      board: workday/manulife.wd3.myworkdayjobs.com
+    - company: MassMutual
+      board: workday/massmutual.wd1.myworkdayjobs.com
+    - company: Mercury Insurance
+      board: icims/careers-mercuryinsurance
+    - company: Munich Re
+      board: bamboohr/munichre
+    - company: Nationwide
+      board: workday/nationwide.wd1.myworkdayjobs.com
+    - company: Northwestern Mutual
+      board: workday/northwesternmutual.wd5.myworkdayjobs.com
+    - company: Old Republic
+      board: workday/oldrepublic.wd1.myworkdayjobs.com
+    - company: Pacific Life
+      board: workday/pacificlife.wd1.myworkdayjobs.com
+    - company: Penn Mutual
+      board: workday/pennmutual.wd1.myworkdayjobs.com
+    - company: Principal Financial Group
+      board: jibe/careers.principal.com
+    - company: Protective Life
+      board: lever/protective
+    - company: Prudential Financial
+      board: workday/prudential.wd3.myworkdayjobs.com
+    - company: Sentry Insurance
+      board: workday/sentryinsurance.wd1.myworkdayjobs.com
+    - company: Shelter Insurance
+      board: workday/shelterinsurance.wd5.myworkdayjobs.com
+    - company: State Farm
+      board: jibe/jobs.statefarm.com
+    - company: Sun Life
+      board: workday/sunlife.wd3.myworkdayjobs.com
+    - company: The Hanover
+      board: greenhouse/hanover
+    - company: Thrivent
+      board: workday/thrivent.wd5.myworkdayjobs.com
+    - company: Transamerica
+      board: workday/transamerica.wd5.myworkdayjobs.com
+    - company: Travelers Companies
+      board: workday/travelers.wd5.myworkdayjobs.com
+    - company: Unum
+      board: workday/unum.wd1.myworkdayjobs.com
+    - company: W. R. Berkley Corporation
+      board: icims/careers-berkley
+    - company: Western & Southern
+      board: icims/careers-westernsouthern
+  Investment Banks & Brokers:
+    - company: Charles Schwab Corporation
+      board: icims/career-schwab
+    - company: Guggenheim
+      board: workday/guggenheim.wd1.myworkdayjobs.com
+    - company: Houlihan Lokey
+      board: workday/hl.wd1.myworkdayjobs.com
+    - company: Moelis
+      board: workday/moelis.wd1.myworkdayjobs.com
+    - company: Morgan Stanley
+      board: eightfold/morganstanley
+    - company: Piper Sandler
+      board: workday/pipersandler.wd501.myworkdayjobs.com
+    - company: PJT Partners
+      board: workday/pjtpartners.wd1.myworkdayjobs.com
+    - company: Raymond James Financial
+      board: workday/raymondjames.wd1.myworkdayjobs.com
+    - company: Robinhood
+      board: greenhouse/robinhood
+    - company: Stifel
+      board: icims/careers-stifel
+    - company: tastytrade
+      board: greenhouse/tastytrade
+  Market Infrastructure, GSEs & Regulators:
+    - company: Fannie Mae
+      board: workday/fanniemae.wd1.myworkdayjobs.com
+    - company: FINRA
+      board: workday/finra.wd1.myworkdayjobs.com
+    - company: Freddie Mac
+      board: phenom/careers.freddiemac.com
+    - company: SWIFT
+      board: workday/swift.wd3.myworkdayjobs.com
+  Payments & Fintech:
+    - company: Acorns
+      board: ashby/Acorns
+    - company: Addepar
+      board: greenhouse/addepar1
+    - company: Adyen
+      board: greenhouse/adyen
+    - company: Affirm
+      board: greenhouse/affirm
+    - company: Alpaca
+      board: greenhouse/alpaca
+    - company: AvidXchange
+      board: dayforce/avidxchange
+    - company: Betterment
+      board: greenhouse/betterment
+    - company: Bill.com
+      board: greenhouse/billcom
+    - company: Blend
+      board: greenhouse/blend
+    - company: Block, Inc.
+      board: greenhouse/block
+    - company: Bread Financial
+      board: phenom/careers.breadfinancial.com
+    - company: Brex
+      board: greenhouse/brex
+    - company: Carta
+      board: greenhouse/carta
+    - company: Chime
+      board: greenhouse/chime
+    - company: Clear Street
+      board: greenhouse/clearstreet
+    - company: Column
+      board: ashby/column
+    - company: Corpay
+      board: workday/corpay.wd103.myworkdayjobs.com
+    - company: Coupa
+      board: lever/coupa
+    - company: Dave
+      board: ashby/dave
+    - company: Deluxe
+      board: workday/deluxe.wd5.myworkdayjobs.com
+    - company: Earnest
+      board: greenhouse/earnest
+    - company: Fiserv
+      board: workday/fiserv.wd5.myworkdayjobs.com
+    - company: iCapital
+      board: greenhouse/icapitalnetwork
+    - company: LendingClub
+      board: workday/lendingclub.wd1.myworkdayjobs.com
+    - company: Lithic
+      board: greenhouse/lithic
+    - company: Mastercard
+      board: workday/mastercard.wd1.myworkdayjobs.com
+    - company: Mercury
+      board: greenhouse/mercury
+    - company: Modern Treasury
+      board: ashby/moderntreasury
+    - company: Monzo
+      board: greenhouse/monzo
+    - company: Mr. Cooper
+      board: phenom/careers.mrcooper.com
+    - company: NerdWallet
+      board: ashby/nerdwallet
+    - company: Nuvei
+      board: workable/nuvei
+    - company: Pagaya
+      board: greenhouse/pagaya
+    - company: Payoneer
+      board: greenhouse/payoneer
+    - company: PayPal
+      board: workday/paypal.wd1.myworkdayjobs.com
+    - company: Plaid
+      board: ashby/plaid
+    - company: Ramp
+      board: ashby/ramp
+    - company: Remitly
+      board: workday/remitly.wd5.myworkdayjobs.com
+    - company: Revolut
+      board: workable/revolut
+    - company: Rocket Companies
+      board: workday/rocket.wd5.myworkdayjobs.com
+    - company: Sezzle
+      board: greenhouse/sezzle
+    - company: Socure
+      board: ashby/socure
+    - company: SoFi
+      board: greenhouse/sofi
+    - company: Stripe
+      board: greenhouse/stripe
+    - company: Toast
+      board: greenhouse/toast
+    - company: Upstart
+      board: greenhouse/upstart
+    - company: Visa Inc.
+      board: workday/visa.wd5.myworkdayjobs.com
+    - company: Wealthfront
+      board: lever/wealthfront
+    - company: Wealthsimple
+      board: ashby/wealthsimple
+    - company: Western Union
+      board: workday/westernunion.wd5.myworkdayjobs.com
+    - company: WEX
+      board: workday/wexinc.wd5.myworkdayjobs.com
+    - company: Wise
+      board: smartrecruiters/Wise
+    - company: Worldpay
+      board: workday/worldpay.wd5.myworkdayjobs.com
+    - company: Zelle (Early Warning)
+      board: workday/earlywarning.wd5.myworkdayjobs.com
+  Trading Firms & Hedge Funds:
+    - company: Akuna Capital
+      board: greenhouse/akunacapital
+    - company: AQR
+      board: greenhouse/AQR
+    - company: Belvedere Trading
+      board: lever/belvederetrading
+    - company: Bridgewater
+      board: greenhouse/bridgewater89
+    - company: DRW
+      board: greenhouse/drweng
+    - company: ExodusPoint
+      board: greenhouse/exoduspoint
+    - company: Five Rings
+      board: greenhouse/fiveringsllc
+    - company: Flow Traders
+      board: greenhouse/flowtraders
+    - company: Geneva Trading
+      board: greenhouse/genevatrading
+    - company: IMC Trading
+      board: greenhouse/imc
+    - company: Jane Street
+      board: greenhouse/janestreet
+    - company: Jump Trading
+      board: greenhouse/jumptrading
+    - company: Peak6
+      board: workday/peak6group.wd1.myworkdayjobs.com
+    - company: Point72
+      board: greenhouse/point72
+    - company: Schonfeld
+      board: greenhouse/schonfeld
+    - company: Susquehanna (SIG)
+      board: jibe/careers.sig.com
+    - company: Tower Research Capital
+      board: greenhouse/towerresearchcapital
+    - company: Virtu Financial
+      board: greenhouse/virtu
+
+Consulting & IT Services:
+  Accounting & Big 4:
+    - company: Baker Tilly
+      board: workday/bakertilly.wd5.myworkdayjobs.com
+    - company: BDO USA
+      board: workday/bdo.wd3.myworkdayjobs.com
+    - company: Crowe
+      board: workday/crowe.wd12.myworkdayjobs.com
+    - company: Forvis Mazars
+      board: recruitee/forvismazars
+    - company: Plante Moran
+      board: workday/plantemoran.wd1.myworkdayjobs.com
+    - company: PwC
+      board: workday/pwc.wd3.myworkdayjobs.com
+    - company: RSM
+      board: workday/rsm.wd1.myworkdayjobs.com
+  IT Services & Outsourcing:
+    - company: Accenture
+      board: workday/accenture.wd103.myworkdayjobs.com
+    - company: Broadridge Financial Solutions
+      board: workday/broadridge.wd5.myworkdayjobs.com
+    - company: Capgemini
+      board: successfactors/jobs.capgemini.com
+    - company: Conduent
+      board: phenom/careers.conduent.com
+    - company: DXC Technology
+      board: workday/dxctechnology.wd1.myworkdayjobs.com
+    - company: Endava
+      board: smartrecruiters/Endava
+    - company: Genpact
+      board: workday/genpact.wd108.myworkdayjobs.com
+    - company: Insight Enterprises
+      board: eightfold/insight
+    - company: Kyndryl
+      board: workday/kyndryl.wd5.myworkdayjobs.com
+    - company: LTIMindtree
+      board: successfactors/careers.ltimindtree.com
+    - company: NTT DATA
+      board: successfactors/careers-inc.nttdata.com
+    - company: Rackspace
+      board: workday/rackspace.wd1.myworkdayjobs.com
+    - company: Robert Half
+      board: workday/roberthalf.wd1.myworkdayjobs.com
+    - company: SHI International
+      board: workday/shi.wd12.myworkdayjobs.com
+    - company: TaskUs
+      board: workday/taskus.wd1.myworkdayjobs.com
+    - company: TEKsystems
+      board: phenom/careers.teksystems.com
+    - company: Teleperformance
+      board: icims/careers-teleperformance
+    - company: Thoughtworks
+      board: greenhouse/thoughtworks
+    - company: TTEC
+      board: taleo/ttec
+    - company: Unisys
+      board: workday/unisys.wd5.myworkdayjobs.com
+  Management & Strategy Consulting:
+    - company: Boston Consulting Group
+      board: phenom/careers.bcg.com
+    - company: Capco
+      board: greenhouse/capco
+    - company: Gartner
+      board: workday/gartner.wd5.myworkdayjobs.com
+    - company: Huron
+      board: workday/huron.wd1.myworkdayjobs.com
+  Research, Advisory & HR Services:
+    - company: Equifax
+      board: workday/equifax.wd5.myworkdayjobs.com
+    - company: Paychex
+      board: jibe/careers.paychex.com
+
+Aerospace & Defense:
+  Defense Primes & Manufacturers:
+    - company: BAE Systems
+      board: phenom/jobs.baesystems.com
+    - company: Boeing
+      board: workday/boeing.wd1.myworkdayjobs.com
+    - company: CAE
+      board: workday/cae.wd3.myworkdayjobs.com
+    - company: Curtiss-Wright
+      board: workday/curtisswright.wd1.myworkdayjobs.com
+    - company: GE Aerospace
+      board: workday/geaerospace.wd5.myworkdayjobs.com
+    - company: General Dynamics
+      board: icims/careers-generaldynamics
+    - company: General Dynamics Mission Systems
+      board: smartrecruiters/GDMSI
+    - company: Hexcel
+      board: workday/hexcel.wd5.myworkdayjobs.com
+    - company: Moog
+      board: workday/moog.wd5.myworkdayjobs.com
+    - company: Northrop Grumman
+      board: workday/ngc.wd1.myworkdayjobs.com
+    - company: Oshkosh Defense
+      board: phenom/careers.oshkoshcorp.com
+    - company: Rolls-Royce North America
+      board: workday/rollsroyce.wd3.myworkdayjobs.com
+    - company: RTX Corporation
+      board: workday/globalhr.wd5.myworkdayjobs.com
+    - company: Textron
+      board: taleo/textron
+    - company: Thales
+      board: workday/thales.wd3.myworkdayjobs.com
+    - company: Ultra Electronics
+      board: workday/ultra.wd3.myworkdayjobs.com
+    - company: Woodward
+      board: workday/woodward.wd5.myworkdayjobs.com
+  Defense Tech:
+    - company: Allen Control Systems
+      board: greenhouse/allencontrolsystems
+    - company: Anduril
+      board: greenhouse/andurilindustries
+    - company: Axon Enterprise
+      board: greenhouse/axon
+    - company: Chaos Industries
+      board: greenhouse/chaosindustries
+    - company: Corvus Robotics
+      board: ashby/corvus-robotics
+    - company: Epirus
+      board: greenhouse/epirus
+    - company: Gecko Robotics
+      board: ashby/gecko-robotics
+    - company: Hadrian
+      board: ashby/hadrian-automation
+    - company: Helsing
+      board: greenhouse/helsing
+    - company: Hermeus
+      board: lever/hermeus
+    - company: Merlin Labs
+      board: lever/merlinlabs
+    - company: Neros
+      board: greenhouse/nerostechnologies
+    - company: Palantir Technologies
+      board: lever/palantir
+    - company: Picogrid
+      board: ashby/picogrid
+    - company: Primer
+      board: ashby/primer
+    - company: Red 6
+      board: ashby/red6
+    - company: Reliable Robotics
+      board: ashby/reliable-robotics
+    - company: Saronic
+      board: ashby/saronic
+    - company: Second Front Systems
+      board: ashby/Second-Front-Systems
+    - company: Shield AI
+      board: lever/shieldai
+    - company: Shift5
+      board: greenhouse/shift5
+    - company: Skydio
+      board: ashby/skydio
+    - company: Ursa Major
+      board: greenhouse/ursamajor
+    - company: Vannevar Labs
+      board: greenhouse/vannevarlabs
+  FFRDCs & National Labs:
+    - company: Aerospace Corporation
+      board: workday/aero.wd5.myworkdayjobs.com
+    - company: Argonne National Laboratory
+      board: workday/argonne.wd1.myworkdayjobs.com
+    - company: Battelle
+      board: phenom/jobs.battelle.org
+    - company: Draper
+      board: workday/draper.wd5.myworkdayjobs.com
+    - company: Johns Hopkins APL
+      board: jibe/careers.jhuapl.edu
+    - company: Lawrence Livermore National Lab
+      board: smartrecruiters/LLNL
+  Government Services & Cleared Contractors:
+    - company: Accenture Federal Services
+      board: greenhouse/accenturefederalservices
+    - company: AECOM
+      board: smartrecruiters/AECOM2
+    - company: Agile Defense
+      board: lever/agile-defense
+    - company: Akima
+      board: jibe/careers.akima.com
+    - company: Aptive Resources
+      board: icims/careers-aptiveresources
+    - company: Arcfield
+      board: jibe/careers.arcfield.com
+    - company: Booz Allen Hamilton
+      board: workday/bah.wd1.myworkdayjobs.com
+    - company: CACI
+      board: workday/caci.wd1.myworkdayjobs.com
+    - company: Cubic
+      board: workday/cubic.wd1.myworkdayjobs.com
+    - company: Fluor
+      board: eightfold/fluor
+    - company: General Dynamics IT
+      board: workday/gdit.wd5.myworkdayjobs.com
+    - company: Guidehouse
+      board: workday/guidehouse.wd1.myworkdayjobs.com
+    - company: ICF
+      board: workday/icf.wd5.myworkdayjobs.com
+    - company: KBR
+      board: workday/kbr.wd5.myworkdayjobs.com
+    - company: Leidos
+      board: workday/leidos.wd5.myworkdayjobs.com
+    - company: Nava PBC
+      board: greenhouse/navapbc
+    - company: Oddball
+      board: greenhouse/oddball
+    - company: PAE
+      board: workday/pae.wd1.myworkdayjobs.com
+    - company: Peraton
+      board: icims/careers-peraton
+    - company: Raft
+      board: greenhouse/raft
+    - company: Serco NA
+      board: phenom/careers.serco.com
+    - company: SRC Inc
+      board: workday/src.wd1.myworkdayjobs.com
+    - company: Two Six Technologies
+      board: greenhouse/twosixtechnologies
+  Space:
+    - company: Astranis
+      board: greenhouse/astranis
+    - company: Axiom Space
+      board: workday/axiomspace.wd5.myworkdayjobs.com
+    - company: BlackSky
+      board: greenhouse/blacksky
+    - company: Blue Origin
+      board: workday/blueorigin.wd5.myworkdayjobs.com
+    - company: Capella Space
+      board: greenhouse/capellaspace
+    - company: Iridium
+      board: icims/careers-iridium
+    - company: K2 Space
+      board: greenhouse/k2spacecorporation
+    - company: Maxar
+      board: workday/maxar.wd1.myworkdayjobs.com
+    - company: Muon Space
+      board: greenhouse/muonspace
+    - company: NASA JPL
+      board: phenom/www.jpl.jobs
+    - company: Planet Labs
+      board: workday/planet.wd3.myworkdayjobs.com
+    - company: Rocket Lab
+      board: greenhouse/rocketlab
+    - company: Sierra Space
+      board: workday/sierraspace.wd1.myworkdayjobs.com
+    - company: SpaceX
+      board: greenhouse/spacex
+    - company: Terran Orbital
+      board: workable/terranorbital
+    - company: True Anomaly
+      board: greenhouse/trueanomalyinc
+    - company: Varda
+      board: greenhouse/vardaspace
+    - company: Vast
+      board: greenhouse/vast
+
+Healthcare:
+  Health Insurers:
+    - company: BCBS of North Carolina
+      board: workday/bcbsnc.wd5.myworkdayjobs.com
+    - company: BCBS of Tennessee
+      board: workday/bcbst.wd1.myworkdayjobs.com
+    - company: Blue Cross Blue Shield Association
+      board: workday/bcbsa.wd1.myworkdayjobs.com
+    - company: Centene Corporation
+      board: workday/centene.wd5.myworkdayjobs.com
+    - company: Elevance Health
+      board: workday/elevancehealth.wd1.myworkdayjobs.com
+    - company: Health Care Service Corp (HCSC)
+      board: workday/hcsc.wd1.myworkdayjobs.com
+    - company: Highmark Health
+      board: workday/highmarkhealth.wd1.myworkdayjobs.com
+    - company: Humana
+      board: workday/humana.wd5.myworkdayjobs.com
+    - company: Oscar Health
+      board: greenhouse/oscar
+    - company: Point32Health
+      board: workday/point32health.wd5.myworkdayjobs.com
+    - company: Premera
+      board: workday/premera.wd5.myworkdayjobs.com
+  Health Tech:
+    - company: athenahealth
+      board: workday/athenahealth.wd1.myworkdayjobs.com
+    - company: Doximity
+      board: greenhouse/doximity
+    - company: Evolent
+      board: workday/evolent.wd1.myworkdayjobs.com
+    - company: Flatiron Health
+      board: greenhouse/flatironhealth
+    - company: Hims & Hers
+      board: ashby/hims-and-hers
+    - company: Hinge Health
+      board: ashby/hinge-health
+    - company: Komodo Health
+      board: greenhouse/komodohealth
+    - company: Omada Health
+      board: greenhouse/omadahealth
+    - company: R1 RCM
+      board: workday/r1rcm.wd1.myworkdayjobs.com
+    - company: Ro
+      board: lever/ro
+    - company: Teladoc
+      board: workday/teladoc.wd503.myworkdayjobs.com
+    - company: Tempus
+      board: workday/tempus.wd5.myworkdayjobs.com
+    - company: Veeva Systems
+      board: lever/veeva
+    - company: Veradigm
+      board: workday/veradigm.wd12.myworkdayjobs.com
+    - company: Waystar
+      board: workday/waystar.wd1.myworkdayjobs.com
+    - company: Zocdoc
+      board: greenhouse/zocdoc
+  Medical Devices:
+    - company: Abbott Laboratories
+      board: workday/abbott.wd5.myworkdayjobs.com
+    - company: Baxter International
+      board: workday/baxter.wd1.myworkdayjobs.com
+    - company: Becton Dickinson
+      board: workday/bdx.wd1.myworkdayjobs.com
+    - company: Boston Scientific
+      board: eightfold/bostonscientific
+    - company: Dexcom
+      board: workday/dexcom.wd1.myworkdayjobs.com
+    - company: Edwards Lifesciences
+      board: workday/edwards.wd5.myworkdayjobs.com
+    - company: GE HealthCare
+      board: phenom/careers.gehealthcare.com
+    - company: Idexx Laboratories
+      board: phenom/careers.idexx.com
+    - company: Insulet Corporation
+      board: workday/insulet.wd5.myworkdayjobs.com
+    - company: Medtronic
+      board: workday/medtronic.wd1.myworkdayjobs.com
+    - company: Philips
+      board: workday/philips.wd3.myworkdayjobs.com
+    - company: ResMed
+      board: workday/resmed.wd3.myworkdayjobs.com
+    - company: Revvity
+      board: workday/revvity.wd103.myworkdayjobs.com
+    - company: Steris
+      board: phenom/careers.steris.com
+    - company: Stryker Corporation
+      board: workday/stryker.wd1.myworkdayjobs.com
+    - company: Zimmer Biomet
+      board: phenom/careers.zimmerbiomet.com
+  Pharma & Biotech:
+    - company: AbbVie
+      board: smartrecruiters/AbbVie
+    - company: Agilent Technologies
+      board: workday/agilent.wd5.myworkdayjobs.com
+    - company: Amgen
+      board: workday/amgen.wd1.myworkdayjobs.com
+    - company: AstraZeneca
+      board: workday/astrazeneca.wd3.myworkdayjobs.com
+    - company: Bayer
+      board: eightfold/bayer
+    - company: Bio-Techne
+      board: workday/biotechne.wd5.myworkdayjobs.com
+    - company: Biogen
+      board: smartrecruiters/biogen
+    - company: Bristol Myers Squibb
+      board: workday/bristolmyerssquibb.wd5.myworkdayjobs.com
+    - company: Danaher Corporation
+      board: workday/danaher.wd1.myworkdayjobs.com
+    - company: Gilead Sciences
+      board: workday/gilead.wd1.myworkdayjobs.com
+    - company: GSK
+      board: workday/gsk.wd5.myworkdayjobs.com
+    - company: Illumina, Inc.
+      board: workday/illumina.wd1.myworkdayjobs.com
+    - company: Incyte
+      board: jibe/careers.incyte.com
+    - company: IQVIA
+      board: workday/iqvia.wd1.myworkdayjobs.com
+    - company: Lilly (Eli)
+      board: workday/lilly.wd115.myworkdayjobs.com
+    - company: Merck & Co.
+      board: phenom/jobs.merck.com
+    - company: Moderna
+      board: workday/modernatx.wd1.myworkdayjobs.com
+    - company: Novartis
+      board: workday/novartis.wd3.myworkdayjobs.com
+    - company: Pfizer
+      board: workday/pfizer.wd1.myworkdayjobs.com
+    - company: Regeneron Pharmaceuticals
+      board: workday/regeneron.wd1.myworkdayjobs.com
+    - company: Roche/Genentech
+      board: workday/roche.wd3.myworkdayjobs.com
+    - company: Sanofi
+      board: workday/sanofi.wd3.myworkdayjobs.com
+    - company: Thermo Fisher Scientific
+      board: workday/thermofisher.wd5.myworkdayjobs.com
+    - company: Vertex Pharmaceuticals
+      board: workday/vrtx.wd501.myworkdayjobs.com
+    - company: Viatris
+      board: workday/viatris.wd5.myworkdayjobs.com
+    - company: Waters Corporation
+      board: icims/uscareers-waters
+    - company: Zoetis
+      board: workday/zoetis.wd5.myworkdayjobs.com
+  Providers & Health Systems:
+    - company: Ascension
+      board: phenom/jobs.ascension.org
+    - company: Banner Health
+      board: workday/bannerhealth.wd108.myworkdayjobs.com
+    - company: Baylor Scott & White
+      board: phenom/jobs.bswhealth.com
+    - company: Cardinal Health
+      board: workday/cardinalhealth.wd1.myworkdayjobs.com
+    - company: Cencora
+      board: phenom/careers.cencora.com
+    - company: Cigna
+      board: workday/cigna.wd5.myworkdayjobs.com
+    - company: Corewell Health
+      board: phenom/careers.corewellhealth.org
+    - company: CVS Health
+      board: workday/cvshealth.wd1.myworkdayjobs.com
+    - company: DaVita
+      board: workday/davita.wd1.myworkdayjobs.com
+    - company: Fresenius Medical Care
+      board: workday/freseniusmedicalcare.wd3.myworkdayjobs.com
+    - company: Henry Schein
+      board: workday/henryschein.wd1.myworkdayjobs.com
+    - company: Intermountain Health
+      board: workday/imh.wd108.myworkdayjobs.com
+    - company: Johns Hopkins Medicine
+      board: eightfold/jhu
+    - company: Labcorp
+      board: workday/labcorp.wd1.myworkdayjobs.com
+    - company: Mass General Brigham
+      board: workday/massgeneralbrigham.wd1.myworkdayjobs.com
+    - company: McKesson
+      board: workday/mckesson.wd3.myworkdayjobs.com
+    - company: Mount Sinai
+      board: jibe/careers.mountsinai.org
+    - company: Rite Aid
+      board: workday/riteaid.wd1.myworkdayjobs.com
+    - company: Sutter Health
+      board: workday/sutterhealth.wd1.myworkdayjobs.com
+    - company: Trinity Health
+      board: workday/trinityhealth.wd1.myworkdayjobs.com
+    - company: Universal Health Services
+      board: icims/careers-universalhealthservices
+
+Telecom & Media:
+  Media & Entertainment:
+    - company: Activision Blizzard
+      board: phenom/careers.blizzard.com
+    - company: AppLovin
+      board: greenhouse/applovin
+    - company: Axios
+      board: greenhouse/axios
+    - company: Dow Jones
+      board: workday/dowjones.wd1.myworkdayjobs.com
+    - company: Epic Games
+      board: greenhouse/epicgames
+    - company: Fox Corporation
+      board: workday/fox.wd1.myworkdayjobs.com
+    - company: Gannett
+      board: dayforce/gannett
+    - company: iHeartMedia
+      board: workday/iheartmedia.wd5.myworkdayjobs.com
+    - company: Live Nation Entertainment
+      board: workday/livenation.wd503.myworkdayjobs.com
+    - company: NBCUniversal
+      board: smartrecruiters/NBCUniversal3
+    - company: Riot Games
+      board: greenhouse/riotgames
+    - company: Roblox
+      board: greenhouse/roblox
+    - company: SiriusXM
+      board: jibe/careers.siriusxm.com
+    - company: Skydance
+      board: lever/skydance
+    - company: Take-Two Interactive
+      board: greenhouse/taketwo
+    - company: The New York Times
+      board: greenhouse/thenewyorktimes
+    - company: Thomson Reuters
+      board: workday/thomsonreuters.wd5.myworkdayjobs.com
+    - company: Twitch
+      board: greenhouse/twitch
+    - company: Walt Disney Company
+      board: workday/disney.wd5.myworkdayjobs.com
+    - company: Warner Bros. Discovery
+      board: workday/warnerbros.wd5.myworkdayjobs.com
+    - company: Warner Music Group
+      board: workday/wmg.wd1.myworkdayjobs.com
+    - company: WPP
+      board: greenhouse/wpp
+  Telecom:
+    - company: AT&T
+      board: workday/att.wd1.myworkdayjobs.com
+    - company: Cox Communications
+      board: workday/cox.wd1.myworkdayjobs.com
+    - company: EchoStar
+      board: jibe/jobs.echostar.com
+    - company: Ericsson
+      board: eightfold/ericsson
+    - company: T-Mobile US
+      board: workday/tmobile.wd1.myworkdayjobs.com
+    - company: Verizon
+      board: workday/verizon.wd12.myworkdayjobs.com
+    - company: Viasat
+      board: jibe/careers.viasat.com
+    - company: Zayo
+      board: workday/zayo.wd1.myworkdayjobs.com
+
+Transportation & Logistics:
+  Airlines:
+    - company: Alaska Airlines
+      board: icims/employee-alaskaair
+    - company: American Airlines
+      board: workday/aa.wd105.myworkdayjobs.com
+    - company: Southwest Airlines
+      board: phenom/careers.southwestair.com
+    - company: United Airlines Holdings
+      board: phenom/careers.united.com
+  Logistics & Delivery:
+    - company: Avis Budget
+      board: workday/avisbudget.wd1.myworkdayjobs.com
+    - company: C.H. Robinson
+      board: workday/chrobinson.wd5.myworkdayjobs.com
+    - company: DHL
+      board: phenom/careers.dhl.com
+    - company: Enterprise Mobility
+      board: jibe/mycareer.enterprisemobility.com
+    - company: Expeditors International
+      board: smartrecruiters/expeditors
+    - company: FedEx
+      board: workday/fedex.wd1.myworkdayjobs.com
+    - company: FedEx Freight
+      board: jibe/careers.fedexfreight.com
+    - company: Flexport
+      board: greenhouse/flexport
+    - company: J.B. Hunt
+      board: workday/jbhunt.wd501.myworkdayjobs.com
+    - company: Maersk
+      board: workday/maersk.wd3.myworkdayjobs.com
+    - company: Motive
+      board: greenhouse/gomotive
+    - company: project44
+      board: greenhouse/project44
+    - company: Ryder
+      board: workday/ryder.wd5.myworkdayjobs.com
+    - company: Saia
+      board: workday/saia.wd1.myworkdayjobs.com
+    - company: Schneider National
+      board: taleo/schneider
+    - company: Werner
+      board: workday/werner.wd501.myworkdayjobs.com
+    - company: XPO
+      board: successfactors/jobs.xpo.com
+  Rail & Transit:
+    - company: BNSF Railway
+      board: phenom/jobs.bnsf.com
+
+Automotive & Mobility:
+  Automakers & Parts:
+    - company: Aptiv
+      board: workday/aptiv.wd5.myworkdayjobs.com
+    - company: BorgWarner
+      board: workday/borgwarner.wd5.myworkdayjobs.com
+    - company: Continental
+      board: smartrecruiters/Continental
+    - company: Ford Motor Company
+      board: eightfold/ford
+    - company: General Motors
+      board: workday/generalmotors.wd5.myworkdayjobs.com
+    - company: Harley-Davidson
+      board: successfactors/jobs.harley-davidson.com
+    - company: Honda
+      board: phenom/careers.honda.com
+    - company: Joby Aviation
+      board: icims/careers-jobyaviation
+    - company: Lucid Motors
+      board: greenhouse/lucidmotors
+    - company: Motional
+      board: greenhouse/motional
+    - company: Navistar
+      board: jibe/careers.navistar.com
+    - company: Nuro
+      board: greenhouse/nuro
+    - company: Toyota North America
+      board: workday/toyota.wd503.myworkdayjobs.com
+    - company: Waymo
+      board: greenhouse/waymo
+    - company: Zoox
+      board: lever/zoox
+
+Industrials & Manufacturing:
+  Engineering, Construction & Services:
+    - company: Cintas
+      board: successfactors/careers.cintas.com
+    - company: Comfort Systems USA
+      board: workday/comfortsystemsusa.wd1.myworkdayjobs.com
+    - company: Copart
+      board: workday/copart.wd12.myworkdayjobs.com
+    - company: Republic Services
+      board: phenom/jobs.republicservices.com
+    - company: Rollins, Inc.
+      board: jibe/careers.rollins.com
+    - company: Veralto
+      board: workday/veralto.wd1.myworkdayjobs.com
+  Industrial Machinery & Conglomerates:
+    - company: 3M
+      board: workday/3m.wd1.myworkdayjobs.com
+    - company: ABB
+      board: workday/abb.wd3.myworkdayjobs.com
+    - company: Allegion
+      board: workday/allegion.wd5.myworkdayjobs.com
+    - company: Bloom Energy
+      board: workday/bloomenergy.wd1.myworkdayjobs.com
+    - company: Carrier Global
+      board: workday/carrier.wd5.myworkdayjobs.com
+    - company: Caterpillar Inc.
+      board: workday/cat.wd5.myworkdayjobs.com
+    - company: Deere & Company
+      board: eightfold/johndeere
+    - company: Dover Corporation
+      board: successfactors/careers.dovercorporation.com
+    - company: DuPont
+      board: workday/dupont.wd5.myworkdayjobs.com
+    - company: Eaton Corporation
+      board: eightfold/eaton
+    - company: Emerson Electric
+      board: workday/emerson.wd5.myworkdayjobs.com
+    - company: Fastenal
+      board: breezy/fastenal
+    - company: Ferguson Enterprises
+      board: workday/ferguson.wd1.myworkdayjobs.com
+    - company: Fortive
+      board: eightfold/fortive
+    - company: GE Vernova
+      board: workday/gevernova.wd5.myworkdayjobs.com
+    - company: Generac
+      board: workday/generac.wd5.myworkdayjobs.com
+    - company: Hitachi
+      board: workday/hitachi.wd1.myworkdayjobs.com
+    - company: IDEX Corporation
+      board: workday/idex.wd3.myworkdayjobs.com
+    - company: Illinois Tool Works
+      board: workday/itw.wd5.myworkdayjobs.com
+    - company: Johnson Controls
+      board: workday/jci.wd5.myworkdayjobs.com
+    - company: LG Electronics
+      board: greenhouse/lgelectronics
+    - company: Masco
+      board: workday/masco.wd1.myworkdayjobs.com
+    - company: Nordson Corporation
+      board: workday/nordsonhcm.wd501.myworkdayjobs.com
+    - company: Pentair
+      board: workday/pentair.wd5.myworkdayjobs.com
+    - company: Rockwell Automation
+      board: workday/rockwellautomation.wd1.myworkdayjobs.com
+    - company: Snap-on
+      board: icims/careers-snapon
+    - company: Trane Technologies
+      board: phenom/careers.tranetechnologies.com
+    - company: Whirlpool
+      board: eightfold/whirlpool
+    - company: Xylem Inc.
+      board: workday/xylem.wd5.myworkdayjobs.com
+
+Energy & Utilities:
+  Oil, Gas & Energy:
+    - company: AES Corporation
+      board: workday/aes.wd1.myworkdayjobs.com
+    - company: APA Corporation
+      board: workday/apa.wd105.myworkdayjobs.com
+    - company: Baker Hughes
+      board: workday/bakerhughes.wd5.myworkdayjobs.com
+    - company: Chevron Corporation
+      board: workday/chevron.wd5.myworkdayjobs.com
+    - company: ConocoPhillips
+      board: workday/conocophillips.wd1.myworkdayjobs.com
+    - company: EQT Corporation
+      board: greenhouse/eqtcorporation
+    - company: ExxonMobil
+      board: successfactors/jobs.exxonmobil.com
+    - company: Halliburton
+      board: successfactors/jobs.halliburton.com
+    - company: Kinder Morgan
+      board: jibe/careers.kindermorgan.com
+    - company: NRG Energy
+      board: successfactors/careers.nrgenergy.com
+    - company: Oneok
+      board: workday/oneok.wd1.myworkdayjobs.com
+    - company: PBF Energy
+      board: workday/pbfenergy.wd1.myworkdayjobs.com
+    - company: Plains All American
+      board: workday/plains.wd1.myworkdayjobs.com
+    - company: Shell
+      board: workday/shell.wd3.myworkdayjobs.com
+    - company: Valero Energy
+      board: taleo/valero
+    - company: Williams Companies
+      board: workday/williams.wd5.myworkdayjobs.com
+  Utilities:
+    - company: Alliant Energy
+      board: workday/alliantenergy.wd1.myworkdayjobs.com
+    - company: Ameren
+      board: workday/ameren.wd1.myworkdayjobs.com
+    - company: Atmos Energy
+      board: workday/atmosenergy.wd108.myworkdayjobs.com
+    - company: Constellation Energy
+      board: jibe/jobs.constellationenergy.com
+    - company: Dominion Energy
+      board: successfactors/careers.dominionenergy.com
+    - company: Duke Energy
+      board: workday/dukeenergy.wd1.myworkdayjobs.com
+    - company: Entergy
+      board: successfactors/jobs.entergy.com
+    - company: Evergy
+      board: taleo/evergy
+    - company: Eversource Energy
+      board: workday/eversource.wd1.myworkdayjobs.com
+    - company: NiSource
+      board: workday/nisource.wd1.myworkdayjobs.com
+    - company: Vistra Corp.
+      board: phenom/jobs.vistra.com
+    - company: Xcel Energy
+      board: workday/xcelenergy.wd1.myworkdayjobs.com
+
+Retail & Consumer:
+  Consumer Goods:
+    - company: Anheuser-Busch
+      board: greenhouse/abinbev
+    - company: Bunge Global
+      board: successfactors/jobs.bunge.com
+    - company: Church & Dwight
+      board: workday/churchdwight.wd1.myworkdayjobs.com
+    - company: Coca-Cola Company
+      board: workday/coke.wd1.myworkdayjobs.com
+    - company: Colgate-Palmolive
+      board: successfactors/jobs.colgate.com
+    - company: Deckers Brands
+      board: workday/deckers.wd5.myworkdayjobs.com
+    - company: Ferrero
+      board: successfactors/jobs.ferrero.com
+    - company: Hasbro
+      board: greenhouse/hasbro
+    - company: J.M. Smucker Company
+      board: workday/smucker.wd5.myworkdayjobs.com
+    - company: Kimberly-Clark
+      board: workday/kimberlyclark.wd1.myworkdayjobs.com
+    - company: Kraft Heinz
+      board: workday/heinz.wd1.myworkdayjobs.com
+    - company: Mars
+      board: workday/mars.wd3.myworkdayjobs.com
+    - company: Nike, Inc.
+      board: workday/nike.wd1.myworkdayjobs.com
+    - company: PepsiCo
+      board: jibe/careers.pepsico.com
+    - company: Procter & Gamble
+      board: workday/pg.wd5.myworkdayjobs.com
+    - company: Sodexo
+      board: smartrecruiters/sodexo
+    - company: Sysco
+      board: workday/sysco.wd5.myworkdayjobs.com
+    - company: Tapestry, Inc.
+      board: workday/tapestry.wd108.myworkdayjobs.com
+    - company: Tyson Foods
+      board: workday/tysonfoods.wd5.myworkdayjobs.com
+    - company: Unilever
+      board: workday/unilever.wd3.myworkdayjobs.com
+    - company: VF Corporation
+      board: workday/vfc.wd5.myworkdayjobs.com
+  Hospitality & Travel:
+    - company: Amadeus
+      board: workday/amadeus.wd502.myworkdayjobs.com
+    - company: Choice Hotels
+      board: workday/choicehotels.wd5.myworkdayjobs.com
+    - company: DraftKings
+      board: workday/draftkings.wd1.myworkdayjobs.com
+    - company: FanDuel
+      board: greenhouse/fanduel
+    - company: Las Vegas Sands
+      board: workday/sands.wd1.myworkdayjobs.com
+    - company: MGM Resorts
+      board: workday/mgmresorts.wd5.myworkdayjobs.com
+    - company: Sabre
+      board: workday/sabre.wd1.myworkdayjobs.com
+  Restaurants:
+    - company: Domino's
+      board: smartrecruiters/Dominos
+    - company: Dutch Bros
+      board: workday/dutchbros.wd1.myworkdayjobs.com
+    - company: Inspire Brands
+      board: workday/inspirebrands.wd5.myworkdayjobs.com
+    - company: McDonald's
+      board: smartrecruiters/McDonaldsCorporation
+    - company: Panera
+      board: workday/panerabread.wd5.myworkdayjobs.com
+    - company: Papa John's
+      board: workday/papajohns.wd1.myworkdayjobs.com
+    - company: Restaurant Brands International
+      board: workday/rbi.wd3.myworkdayjobs.com
+    - company: Starbucks
+      board: eightfold/starbucks
+  Retail:
+    - company: 7-Eleven
+      board: workday/7eleven.wd3.myworkdayjobs.com
+    - company: Academy Sports
+      board: workday/academy.wd1.myworkdayjobs.com
+    - company: AutoNation
+      board: workday/autonation.wd5.myworkdayjobs.com
+    - company: CarMax
+      board: workday/carmax.wd1.myworkdayjobs.com
+    - company: Circle K
+      board: workday/circlek.wd3.myworkdayjobs.com
+    - company: Costco
+      board: jibe/careers.costco.com
+    - company: Dick's Sporting Goods
+      board: workday/dickssportinggoods.wd1.myworkdayjobs.com
+    - company: Dollar Tree
+      board: workday/dollartree.wd5.myworkdayjobs.com
+    - company: Foot Locker
+      board: jibe/careers.footlocker.com
+    - company: Gap Inc
+      board: workday/gapinc.wd1.myworkdayjobs.com
+    - company: Giant Eagle
+      board: phenom/jobs.gianteagle.com
+    - company: H-E-B
+      board: jibe/careers.heb.com
+    - company: Home Depot
+      board: workday/homedepot.wd5.myworkdayjobs.com
+    - company: Hy-Vee
+      board: workday/hyvee.wd1.myworkdayjobs.com
+    - company: Kohl's
+      board: phenom/careers.kohls.com
+    - company: Kroger
+      board: eightfold/kroger
+    - company: Lowe's
+      board: workday/lowes.wd5.myworkdayjobs.com
+    - company: Meijer
+      board: workday/meijer.wd5.myworkdayjobs.com
+    - company: Nordstrom
+      board: workday/nordstrom.wd501.myworkdayjobs.com
+    - company: O'Reilly Automotive
+      board: workday/oreillyauto.wd1.myworkdayjobs.com
+    - company: Sephora
+      board: successfactors/jobs.sephora.com
+    - company: Shein
+      board: greenhouse/shein
+    - company: Target Corporation
+      board: workday/target.wd5.myworkdayjobs.com
+    - company: TJX Companies
+      board: workday/tjx.wd1.myworkdayjobs.com
+    - company: Ulta Beauty
+      board: jibe/careers.ulta.com
+    - company: US Foods
+      board: workday/usfoods.wd1.myworkdayjobs.com
+    - company: Wawa
+      board: workday/wawa.wd1.myworkdayjobs.com
+    - company: Wegmans
+      board: workday/wegmans.wd1.myworkdayjobs.com
+
+Materials & Chemicals:
+  Materials & Chemicals:
+    - company: Air Products
+      board: workday/airproducts.wd5.myworkdayjobs.com
+    - company: Albemarle Corporation
+      board: workday/albemarle.wd5.myworkdayjobs.com
+    - company: Alcoa
+      board: workday/alcoa.wd5.myworkdayjobs.com
+    - company: Amcor
+      board: workday/amcor.wd5.myworkdayjobs.com
+    - company: Avery Dennison
+      board: smartrecruiters/AveryDennison
+    - company: CF Industries
+      board: workday/cfindustries.wd1.myworkdayjobs.com
+    - company: CRH plc
+      board: successfactors/jobs.crh.com
+    - company: Dow Inc.
+      board: workday/dow.wd1.myworkdayjobs.com
+    - company: Ecolab
+      board: workday/ecolab.wd1.myworkdayjobs.com
+    - company: Linde plc
+      board: cornerstone/linde
+    - company: Mosaic Company
+      board: workday/mosaic.wd5.myworkdayjobs.com
+    - company: Newmont
+      board: phenom/jobs.newmont.com
+    - company: PPG
+      board: workday/ppg.wd5.myworkdayjobs.com
+    - company: Steel Dynamics
+      board: icims/careers-steeldynamics
+    - company: Vulcan Materials Company
+      board: taleo/vulcanmat
+
+Real Estate & Construction:
+  Real Estate:
+    - company: Colliers
+      board: workday/colliers.wd3.myworkdayjobs.com
+    - company: CoStar Group
+      board: workday/costar.wd1.myworkdayjobs.com
+    - company: D. R. Horton
+      board: taleo/drhorton
+    - company: Equinix
+      board: workday/equinix.wd1.myworkdayjobs.com
+    - company: Extra Space Storage
+      board: workday/extraspace.wd5.myworkdayjobs.com
+    - company: Federal Realty Investment Trust
+      board: icims/careers-federalrealty
+    - company: Invitation Homes
+      board: workday/invitationhomes.wd503.myworkdayjobs.com
+    - company: Iron Mountain
+      board: workday/ironmountain.wd5.myworkdayjobs.com
+    - company: JLL
+      board: workday/jll.wd1.myworkdayjobs.com
+    - company: Kimco Realty
+      board: workday/kimcorealty.wd503.myworkdayjobs.com
+    - company: Lennar
+      board: workday/lennar.wd1.myworkdayjobs.com
+    - company: Prologis
+      board: workday/prologis.wd5.myworkdayjobs.com
+    - company: Public Storage
+      board: smartrecruiters/PublicStorage
+    - company: PulteGroup
+      board: workday/pultegroup.wd1.myworkdayjobs.com
+    - company: Realty Income
+      board: workday/realtyincome.wd108.myworkdayjobs.com
+    - company: Ventas
+      board: workday/ventas.wd503.myworkdayjobs.com
+    - company: Weyerhaeuser
+      board: taleo/weyerhaeuser

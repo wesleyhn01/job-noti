@@ -1,0 +1,150 @@
+"""Workday (myworkdayjobs.com) career sites.
+
+Board = tenant host (e.g. `capitalone.wd12.myworkdayjobs.com`), optionally `host/Site` to pin one site.
+- Sites: robots.txt `Allow: /<site>/` and `Sitemap: .../<site>/siteMap.xml` lines (the host root answers
+  406 to non-browsers, so robots.txt is the dependable index). Unknown tenants answer 404/422/500 there.
+- Listing: POST /wday/cxs/{tenant}/{site}/jobs {"appliedFacets":{}, "limit":20, "offset":N, "searchText":""}.
+  20 is the maximum page size. Listing dates are relative ("Posted 3 Days Ago").
+- Detail: GET /wday/cxs/{tenant}/{site}{externalPath} -> jobPostingInfo (jobDescription HTML, startDate).
+
+All tenants share one Cloudflare zone and rate limit per client IP, so the http layer caps the whole
+`myworkdayjobs.com` group. Since 2026-11-16 Cloudflare also challenges many requests from GitHub-hosted
+runners (noted by job-board-aggregator); a challenge is reported as Blocked, never as an empty board.
+"""
+from __future__ import annotations
+
+import re
+
+from .. import dates
+from ..http import BoardGone, FetchError
+from ..models import Fetcher, Job, Listing
+
+PAGE = 20
+MAX_PAGES = 500
+NOT_SITES = {"refreshFacet", "events", "wday", "en-US"}
+
+
+def parse_robots(text: str) -> list[str]:
+    allow, disallow = [], []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(Allow|Disallow|Sitemap)\s*:\s*(\S+)", line, re.I)
+        if not m:
+            continue
+        kind, val = m.group(1).lower(), m.group(2)
+        if kind == "sitemap":
+            sm = re.search(r"/([^/]+)/siteMap\.xml", val, re.I)
+            site = sm.group(1) if sm else None
+        else:
+            sm = re.match(r"^/([^/]+)/?$", val)
+            site = sm.group(1) if sm else None
+        if not site or site in NOT_SITES:
+            continue
+        (disallow if kind == "disallow" else allow).append(site)
+    uniq = lambda xs: list(dict.fromkeys(xs))  # noqa: E731
+    # Public sites are the allowed/sitemapped ones; Disallow'd sites are private (e.g. RTX_Private_Posting).
+    return uniq(allow) if allow else []
+
+
+class Workday(Fetcher):
+    name = "workday"
+
+    def _sites(self, host: str) -> list[str]:
+        resp = self.http.get(f"https://{host}/robots.txt", ok_statuses=(500, 422))
+        if resp.status_code in (404, 410, 422, 500):
+            raise BoardGone(f"workday: robots.txt HTTP {resp.status_code} (unknown tenant)")
+        sites = parse_robots(resp.text)
+        if not sites:
+            raise FetchError("workday: no public career site in robots.txt")
+        return sites
+
+    def _page(self, host: str, tenant: str, site: str, offset: int) -> dict | None:
+        resp = self.http.post(
+            f"https://{host}/wday/cxs/{tenant}/{site}/jobs",
+            json={"appliedFacets": {}, "limit": PAGE, "offset": offset, "searchText": ""},
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            ok_statuses=(400,),
+        )
+        if resp.status_code in (400, 404, 410):
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            raise FetchError(f"workday {site}: non-JSON listing") from None
+        if not isinstance(data.get("jobPostings"), list):
+            raise FetchError(f"workday {site}: unexpected listing shape")
+        return data
+
+    def list_jobs(self, board, cutoff_days=None):
+        host, _, pinned = board.partition("/")
+        host = host.lower()
+        tenant = host.split(".")[0]
+        sites = [pinned] if pinned else self._sites(host)
+        # Early stop (off by default): Workday lists roughly newest-first but not strictly, so it is
+        # only safe with a margin of several consecutive all-old pages. See README.
+        stop_after = int(self.cfg.get("workday_early_stop_pages") or 0)
+        jobs: dict[str, Job] = {}
+        complete, found_site = True, False
+        for site in sites:
+            first = self._page(host, tenant, site, 0)
+            if first is None:
+                continue
+            found_site = True
+            total = int(first.get("total") or 0)
+            pages, old_streak, offset = [first], 0, PAGE
+            while True:
+                page = pages.pop()
+                self._add(host, site, page["jobPostings"], jobs)
+                if stop_after and cutoff_days is not None:
+                    ages = [dates.posted_days_ago(p.get("postedOn")) for p in page["jobPostings"]]
+                    if ages and all(a is not None and a > cutoff_days + 1 for a in ages):
+                        old_streak += 1
+                    else:
+                        old_streak = 0
+                    if old_streak >= stop_after:
+                        complete = False
+                        break
+                if offset >= total or not page["jobPostings"] or offset >= PAGE * MAX_PAGES:
+                    break
+                nxt = self._page(host, tenant, site, offset)
+                if nxt is None:
+                    break
+                pages.append(nxt)
+                offset += PAGE
+        if not found_site:
+            raise FetchError("workday: no career site answered the listing request")
+        return Listing(list(jobs.values()), complete=complete)
+
+    def _add(self, host, site, postings, out):
+        today = dates.utcnow().date()
+        for p in postings:
+            path = p.get("externalPath")
+            if not path or path in out:
+                continue
+            # Job id = externalPath ("/job/McLean-VA/Full-stack-Engineer-4_R1006647-1"): unique per posting
+            # and location. Editing a title changes it, so an edited posting can be announced again.
+            out[path] = Job(
+                id=path,
+                title=(p.get("title") or "").strip(),
+                url=f"https://{host}/en-US/{site}{path}",
+                location=p.get("locationsText") or "",
+                posted_at=dates.relative_days(p.get("postedOn"), today),
+                needs_detail=True,
+                extra={"site": site, "path": path},
+            )
+
+    def detail(self, board, job):
+        host = board.partition("/")[0].lower()
+        tenant = host.split(".")[0]
+        resp = self.http.get(f"https://{host}/wday/cxs/{tenant}/{job.extra['site']}{job.extra['path']}", headers={"Accept": "application/json"})
+        if resp.status_code in (404, 410):
+            return job
+        info = (resp.json() or {}).get("jobPostingInfo") or {}
+        job.description_html = info.get("jobDescription") or job.description_html
+        job.posted_at = dates.normalize(info.get("startDate")) or job.posted_at
+        locs = [info.get("location")] + list(info.get("additionalLocations") or [])
+        locs = [l for l in locs if l]
+        if locs:
+            job.location = "; ".join(dict.fromkeys(locs))
+        if info.get("externalUrl"):
+            job.url = info["externalUrl"]
+        return job

@@ -1,0 +1,57 @@
+"""Jibe / iCIMS Attract career sites (join.atlassian.com, ...). Board = site hostname.
+
+Listing: GET https://{host}/api/jobs?page=N&limit=100 (1-based pages), full description included.
+A host that does not answer with a `jobs` array is not a Jibe site: reported as gone.
+"""
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from .. import dates
+from ..extract import format_salary
+from ..http import BoardGone, json_of
+from ..models import Fetcher, Job, Listing
+
+PAGE = 100
+MAX_PAGES = 200
+
+
+class Jibe(Fetcher):
+    name = "jibe"
+
+    def list_jobs(self, board, cutoff_days=None):
+        host = board.lower()
+        jobs: dict[str, Job] = {}
+        total = None
+        for page in range(1, MAX_PAGES + 1):
+            resp = self.http.get(f"https://{host}/api/jobs?page={page}&limit={PAGE}", headers={"Accept": "application/json"})
+            if resp.status_code in (404, 410):
+                raise BoardGone(f"jibe: /api/jobs HTTP {resp.status_code}")
+            data = json_of(resp)
+            if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+                raise BoardGone("jibe: /api/jobs has no jobs array (not a Jibe site)")
+            total = int(data.get("totalCount") or 0)
+            for row in data["jobs"]:
+                d = row.get("data") or {}
+                jid = str(d.get("req_id") or d.get("slug") or "")
+                if not jid or not d.get("title") or jid in jobs:
+                    continue
+                body = "\n".join(x for x in (d.get("description"), d.get("responsibilities"), d.get("qualifications")) if x)
+                sal = None
+                try:
+                    if float(d.get("salary_max_value") or 0) > 0:
+                        sal = format_salary(d.get("salary_min_value"), d.get("salary_max_value"), d.get("salary_currency") or "USD", d.get("salary_unit"))
+                except (TypeError, ValueError):
+                    sal = None
+                jobs[jid] = Job(
+                    id=jid,
+                    title=d["title"].strip(),
+                    url=(d.get("meta_data") or {}).get("canonical_url") or f"https://{host}/jobs/{quote(str(d.get('slug') or jid))}",
+                    location=d.get("full_location") or d.get("location_name") or d.get("city") or "",
+                    posted_at=dates.normalize(d.get("posted_date") or d.get("create_date")),
+                    description_html=body or None,
+                    salary=sal,
+                )
+            if len(data["jobs"]) < PAGE or len(jobs) >= total:
+                break
+        return Listing(list(jobs.values()))

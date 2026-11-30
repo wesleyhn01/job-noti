@@ -1,0 +1,164 @@
+# job-noti configuration. Secrets do NOT go here: DISCORD_WEBHOOK_URL and DISCORD_USER_IDS are
+# read from the environment (GitHub Actions secrets).
+
+# --- Discord ----------------------------------------------------------------------------------
+# Users pinged in each alert (Discord user ids: Settings > Advanced > Developer Mode, then right-click
+# a user > Copy User ID). The DISCORD_USER_IDS env var (comma-separated) overrides this list.
+mention_user_ids: []
+
+# --- Display ----------------------------------------------------------------------------------
+timezone: America/New_York
+timezone_label: ET
+summary_max_chars: 200
+requirements_max_chars: 150
+max_skills: 4
+
+# --- What counts as new -----------------------------------------------------------------------
+max_age_days: 14          # skip postings older than this (by posted date, else first seen)
+dedupe_days: 7            # same company + title + location within this window = one posting
+seen_retention_days: 30   # forget a job id this long after it last appeared in its listing
+
+# --- Title filter -----------------------------------------------------------------------------
+# A title matches when any pattern of a category matches (case-insensitive regex, searched anywhere
+# in the title) and no title_exclude pattern matches. The first matching category is shown in the alert.
+title_filters:
+  Software:
+    - '\bsoftware\b.{0,40}\b(engineer|engineering|developer|development|architect|dev)\b'
+    - '\b(application|applications|web|game|graphics)\s+(engineer|developer)\b'
+    - '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b'
+    - '\b(mobile|ios|android|flutter|react native)\s+(engineer|developer)\b'
+    - '\b(site reliability|sre)\b'
+    - '\bdev ?ops\b'
+    - '\b(platform|cloud|infrastructure|infra|systems software|distributed systems|reliability|build|release|production)\s+(engineer|developer|architect)\b'
+    - '\b(data|ml|machine learning|ai|mlops|analytics|big data|etl|search|ranking|inference|llm)\s+(engineer|developer|architect)\b'
+    - '\bdata engineering\b'
+    - '\b(embedded|firmware)\b'
+    - '\b(device|kernel) drivers?\b'
+    - '\b(qa|quality assurance|quality engineer|test automation|automation test|sdet|software test|test engineer|automation engineer)\b'
+    - '\b(java|python|\.net|c\+\+|c#|golang|go|ruby|rust|scala|kotlin|react|angular|node(\.js)?|salesforce|servicenow)\s+(engineer|developer|programmer)\b'
+    - '\b(programmer|coder)\b'
+    - '\bmember of (the )?technical staff\b'
+  Cybersecurity:
+    - '\b(cyber|cybersecurity|infosec|information security|information assurance)\b'
+    - '\bsecurity\b.{0,30}\b(engineer|analyst|architect|specialist|consultant|researcher|administrator|operations|lead|manager|developer|scientist)\b'
+    - '\b(soc|security operations)\b(?!\s?[12]\b)'
+    - '\bdev ?sec ?ops\b'
+    - '\b(appsec|application security|product security|cloud security|network security|offensive security|security engineering)\b'
+    - '\b(pen(etration)?[ -]?test(er|ing)?|red team|blue team|purple team|ethical hack)'
+    - '\b(threat|vulnerability|incident response|incident responder|detection engineer|malware|dfir|digital forensics)\b'
+    - '\b(iam|identity (and|&) access|identity access|privileged access|identity engineer)\b'
+    - '\b(grc|governance,? risk|risk (and|&) compliance|it risk|it audit|cyber risk|fedramp|cmmc|rmf)\b'
+    - '\b(isso|issm|issa|isse|information systems security|ciso)\b'
+  IT:
+    - '(?-i:\bIT\b)'
+    - '\binformation technology\b'
+    - '\b(help ?desk|service ?desk|desktop support|end[- ]user support|technical support|tech support|deskside|field technician|computer technician)\b'
+    - '\b(sys ?admin|system administrator|systems administrator|systems administration|linux administrator|windows administrator|unix administrator)\b'
+    - '\bnetwork\s+(engineer|admin|administrator|technician|analyst|architect|operations|specialist)\b'
+    - '\b(noc|network operations)\b'
+    - '\b(dba|database (administrator|admin|engineer|developer))\b'
+    - '\b(m365|o365|office 365|microsoft 365|active directory|intune|sccm|mecm|azure ad|entra|jamf|vmware|citrix)\b'
+
+title_exclude:
+  - '(?<!information )(?<!cyber )\bsecurity (guard|officer)\b'
+  - '\bsales\b'
+  - '\b(recruiter|recruiting|recruitment|talent acquisition)\b'
+  - '\bforensic accountant\b'
+  - '\b(mechanical|electrical) engineer'
+  - '\bnurs(e|es|ing)\b'
+  - '(?<!device )(?<!kernel )(?<!software )\bdrivers?\b'
+
+# --- Location filter (optional) ---------------------------------------------------------------
+# Case-insensitive regexes on the location text. A posting with no location on the listing passes.
+# Example: US only plus remote
+#   location_include: ['United States', '\bUSA?\b', ', [A-Z]{2}\b', 'Remote']
+#   location_exclude: ['India', 'Philippines']
+location_include: []
+location_exclude: []
+
+# --- Requirements line: skills ----------------------------------------------------------------
+# Plain names match case-insensitively as whole words. Use {name, pattern, case_sensitive} for
+# names that are also common words.
+skills:
+  - Python
+  - Java
+  - JavaScript
+  - TypeScript
+  - {name: Go, pattern: '\bGolang\b|(?<=[\s(,/])Go(?=[,/)]|\s(?:and|or)\s)', case_sensitive: true}
+  - C++
+  - C#
+  - .NET
+  - {name: Rust, pattern: '\bRust\b', case_sensitive: true}
+  - Ruby
+  - Kotlin
+  - {name: Swift, pattern: '\bSwift(UI)?\b', case_sensitive: true}
+  - Scala
+  - SQL
+  - React
+  - Angular
+  - Node.js
+  - {name: Spring, pattern: '\bSpring( Boot)?\b', case_sensitive: true}
+  - Django
+  - AWS
+  - Azure
+  - GCP
+  - Kubernetes
+  - Docker
+  - Terraform
+  - Ansible
+  - Linux
+  - Kafka
+  - {name: Spark, pattern: '\b(Apache )?Spark\b', case_sensitive: true}
+  - Snowflake
+  - PyTorch
+  - TensorFlow
+  - Selenium
+  - Jenkins
+  - PowerShell
+  - Splunk
+  - CrowdStrike
+  - Palo Alto
+  - SIEM
+  - {name: Sentinel, pattern: '\b(Microsoft |Azure )?Sentinel\b', case_sensitive: true}
+  - Wireshark
+  - Nessus
+  - Burp Suite
+  - Metasploit
+  - CISSP
+  - CISM
+  - CISA
+  - Security+
+  - CySA+
+  - CASP+
+  - CEH
+  - OSCP
+  - GIAC
+  - CCNA
+  - CCNP
+  - Network+
+  - {name: A+, pattern: 'CompTIA A\+|\bA\+ cert', case_sensitive: false}
+  - ITIL
+  - Active Directory
+  - Intune
+  - {name: M365, pattern: '\b(M365|O365|Office 365|Microsoft 365)\b', case_sensitive: false}
+  - ServiceNow
+  - VMware
+
+# --- Fetching ---------------------------------------------------------------------------------
+workers: 16                 # boards fetched in parallel
+per_host_concurrency: 4     # max requests in flight per host
+host_groups:                # hosts that share one rate limit: max in flight across the whole group
+  myworkdayjobs.com: 3
+  eightfold.ai: 1
+  workable.com: 2
+request_timeout: 30
+run_budget_minutes: 45      # stop starting new requests after this (GitHub job timeout is 55)
+gone_after_runs: 3          # a board answering 404 this many runs in a row is retried only weekly
+gone_recheck_days: 7
+# Workday lists postings newest-first, but not strictly (a sample of Cisco's listing had 7 out-of-order
+# steps in 440 postings). N > 0 = stop paging a site after N consecutive pages (20 postings each) whose
+# postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per run for the
+# 430 Workday boards, which Workday's rate limits do not allow within an hour.
+workday_early_stop_pages: 3
+# Eightfold boards whose careers page does not reveal the company domain: {board: domain}
+eightfold_domains: {}

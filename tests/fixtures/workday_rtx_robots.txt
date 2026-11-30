@@ -1,0 +1,8 @@
+Sitemap: https://globalhr.wd5.myworkdayjobs.com/REC_RTX_Ext_Gateway/siteMap.xml
+Sitemap: https://globalhr.wd5.myworkdayjobs.com/Union_Workers_Career_Page/siteMap.xml
+
+User-agent: *
+Allow: /REC_RTX_Ext_Gateway/
+Allow: /Union_Workers_Career_Page/
+Disallow: /RTX_Private_Posting/
+Disallow: /refreshFacet/

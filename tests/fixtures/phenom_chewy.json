@@ -1,0 +1,121 @@
+{
+ "refineSearch": {
+  "status": 200,
+  "hits": 2,
+  "totalHits": 2,
+  "data": {
+   "jobs": [
+    {
+     "type": "Full time",
+     "descriptionTeaser": "We are looking for a Software Engineer II to develop and enhance features for our Fulfillment Execution Application team. You will design scalable systems, collaborate with cross-functional teams, and support operational excellence. Ideal candidates have professional software development experience and expertise in cloud-native technologies.",
+     "state": "Minnesota",
+     "siteType": "external",
+     "multi_category": [
+      "Technology"
+     ],
+     "reqId": "R31257",
+     "city": "Minneapolis",
+     "latitude": "44.97997",
+     "multi_location": [
+      "Minneapolis, MN"
+     ],
+     "address": "150 South 5th Street, Suite 800, Minneapolis, MN 55402, United States of America",
+     "applyUrl": "https://wd5.myworkdaysite.com/recruiting/chewy/External/job/Minneapolis-MN/Software-Engineer-II_R31257-1/apply",
+     "externalApply": false,
+     "cityState": "Minneapolis, Minnesota",
+     "country": "United States of America",
+     "visibilityType": "External",
+     "longitude": "-93.26384",
+     "jobId": "R31257",
+     "locale": "en_US",
+     "title": "Software Engineer II",
+     "jobSeqNo": "CHINUSR31257EXTERNALENUS",
+     "postedDate": "2026-11-02T00:00:00.000+0000",
+     "dateCreated": "2026-10-22T16:20:31.111+0000",
+     "cityStateCountry": "Minneapolis, Minnesota, United States of America",
+     "visibilitySiteType": [
+      "external"
+     ],
+     "employmentType": "Full time",
+     "jobVisibility": [
+      "external"
+     ],
+     "location": "Minneapolis, MN",
+     "category": "Technology",
+     "isMultiLocation": true,
+     "multi_location_array": [
+      {
+       "latlong": {
+        "lon": -93.26384,
+        "lat": 44.97997
+       },
+       "location": "Minneapolis, MN"
+      }
+     ],
+     "isMultiCategory": true,
+     "multi_category_array": [
+      {
+       "category": "Technology"
+      }
+     ],
+     "badge": ""
+    },
+    {
+     "type": "Full time",
+     "descriptionTeaser": "Seeking an Area Manager to lead hourly associates in efficient product receiving, storage, and shipping within a fast-paced E-Commerce distribution environment. Oversee productivity, labor, and quality objectives while fostering a motivating team environment. Ideal for candidates with supervisory experience in warehouse or distribution settings.",
+     "state": "Missouri",
+     "siteType": "external",
+     "multi_category": [
+      "Fulfillment Center Operations"
+     ],
+     "reqId": "R29049",
+     "city": "Belton",
+     "latitude": "38.81195",
+     "multi_location": [
+      "Belton, MO"
+     ],
+     "address": "15999 South Outer Rd., Belton, MO 64012, United States of America",
+     "applyUrl": "https://wd5.myworkdaysite.com/recruiting/chewy/External/job/Belton-MO/Area-Manager_R29049/apply",
+     "cityState": "Belton, Missouri",
+     "country": "United States of America",
+     "visibilityType": "External",
+     "longitude": "-94.5319",
+     "jobId": "R29049",
+     "locale": "en_US",
+     "title": "Area Manager",
+     "jobSeqNo": "CHINUSR29049EXTERNALENUS",
+     "postedDate": "2026-08-27T00:00:00.000+0000",
+     "dateCreated": "2026-03-13T16:20:56.343+0000",
+     "cityStateCountry": "Belton, Missouri, United States of America",
+     "visibilitySiteType": [
+      "external"
+     ],
+     "employmentType": "Full time",
+     "jobVisibility": [
+      "external"
+     ],
+     "location": "Belton, MO",
+     "category": "Fulfillment Center Operations",
+     "externalApply": false,
+     "isMultiLocation": true,
+     "multi_location_array": [
+      {
+       "latlong": {
+        "lon": -94.5319,
+        "lat": 38.81195
+       },
+       "location": "Belton, MO"
+      }
+     ],
+     "isMultiCategory": true,
+     "multi_category_array": [
+      {
+       "category": "Fulfillment Center Operations"
+      }
+     ],
+     "badge": ""
+    }
+   ]
+  }
+ }
+}

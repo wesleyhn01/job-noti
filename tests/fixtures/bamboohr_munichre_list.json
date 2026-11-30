@@ -1,0 +1,27 @@
+{
+ "meta": {
+  "totalCount": 1
+ },
+ "result": [
+  {
+   "id": "73",
+   "jobOpeningName": "Development Manager ",
+   "departmentId": "18687",
+   "departmentLabel": "Engineering CTO",
+   "employmentStatusLabel": "Permanent",
+   "employmentType": null,
+   "location": {
+    "city": "Dublin",
+    "state": "Dublin"
+   },
+   "atsLocation": {
+    "country": null,
+    "state": null,
+    "province": null,
+    "city": null
+   },
+   "isRemote": null,
+   "locationType": "2"
+  }
+ ]
+}

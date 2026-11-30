@@ -1,0 +1,82 @@
+"""Phenom People career sites (careers.chewy.com, ...). Board = site hostname.
+
+Listing: POST https://{host}/widgets with ddoKey "refineSearch", paged by from/size (100).
+The listing has only a teaser; the job page (https://{host}/us/en/job/{jobSeqNo}) carries a schema.org
+JobPosting JSON-LD block with the full description and datePosted, used for matching postings only.
+A site without the refineSearch widget is not (or no longer) a Phenom site: reported as gone.
+"""
+from __future__ import annotations
+
+import json
+from urllib.parse import quote
+
+from .. import dates
+from ..http import BoardGone, json_of
+from ..models import Fetcher, Job, Listing
+from .common import apply_jsonld, find_job_posting
+
+PAGE = 100
+MAX = 10_000
+
+
+def widget_body(offset: int, size: int) -> str:
+    return json.dumps({
+        "lang": "en_us", "deviceType": "desktop", "country": "us", "pageName": "search-results",
+        "ddoKey": "refineSearch", "sortBy": "", "subsearch": "", "from": offset, "jobs": True, "counts": True,
+        "all_fields": [], "size": size, "clearAll": False, "jdsource": "facets", "isSliderEnable": False,
+        "pageId": "page1", "siteType": "external", "keywords": "", "global": True,
+        "selected_fields": {}, "locationData": {},
+    })
+
+
+class Phenom(Fetcher):
+    name = "phenom"
+
+    def list_jobs(self, board, cutoff_days=None):
+        host = board.lower()
+        jobs: dict[str, Job] = {}
+        total, offset = None, 0
+        while offset < MAX and (total is None or offset < total):
+            resp = self.http.post(
+                f"https://{host}/widgets", data=widget_body(offset, PAGE),
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            if resp.status_code in (404, 410):
+                raise BoardGone(f"phenom: /widgets HTTP {resp.status_code}")
+            data = json_of(resp)
+            rs = (data or {}).get("refineSearch") if isinstance(data, dict) else None
+            if not rs or not isinstance(rs.get("data"), dict):
+                raise BoardGone("phenom: no refineSearch widget (not a Phenom site)")
+            total = int(rs.get("totalHits") or 0)
+            page = rs["data"].get("jobs") or []
+            for p in page:
+                jid = p.get("jobSeqNo") or p.get("reqId") or p.get("jobId")
+                if not jid or not p.get("title") or jid in jobs:
+                    continue
+                jobs[jid] = Job(
+                    id=jid,
+                    title=p["title"].strip(),
+                    url=f"https://{host}/us/en/job/{quote(str(p.get('jobId') or jid))}",
+                    location=p.get("cityStateCountry") or p.get("location") or "",
+                    posted_at=dates.normalize(p.get("postedDate") or p.get("dateCreated")),
+                    description_html=p.get("descriptionTeaser"),
+                    needs_detail=True,
+                    extra={"seq": p.get("jobSeqNo")},
+                )
+            if len(page) < PAGE:
+                break
+            offset += PAGE
+        return Listing(list(jobs.values()), complete=total is not None and total <= MAX)
+
+    def detail(self, board, job):
+        resp = self.http.get(job.url, headers={"Accept": "text/html"})
+        if resp.status_code in (404, 410) and job.extra.get("seq"):
+            resp = self.http.get(f"https://{board.lower()}/us/en/job/{quote(job.extra['seq'])}", headers={"Accept": "text/html"})
+        if resp.status_code >= 400:
+            return job
+        ld = find_job_posting(resp.text)
+        if ld:
+            # The listing's postedDate is kept: on Phenom pages JSON-LD datePosted can be the render date.
+            job.description_html = None
+            apply_jsonld(job, ld)
+        return job

@@ -1,0 +1,93 @@
+name: Job alerts
+
+on:
+  schedule:
+    - cron: "17 * * * *" # hourly, off the top of the hour (GitHub delays :00 runs the most)
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "run = notify + save state; dry-run = print only; check = test every board"
+        type: choice
+        options: [run, dry-run, check]
+        default: run
+
+# One run at a time: a new run waits for the previous one instead of overlapping it.
+concurrency:
+  group: job-alerts
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the state branch
+
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      COMMAND: ${{ github.event.inputs.command || 'run' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Check secrets
+        id: secrets
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ "$COMMAND" = "run" ] && [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::warning::DISCORD_WEBHOOK_URL secret is not set; skipping this run (state untouched)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore state from the state branch
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          mkdir -p state
+          if git fetch --depth=1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:state.json > state/state.json
+            echo "Restored state ($(wc -c < state/state.json) bytes)"
+          else
+            echo "No state branch yet: this run seeds every board silently."
+          fi
+
+      - name: Run
+        id: run
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_USER_IDS: ${{ secrets.DISCORD_USER_IDS }}
+        run: |
+          case "$COMMAND" in
+            run)     python -m jobnoti run --state state/state.json ;;
+            dry-run) python -m jobnoti run --dry-run --state state/state.json ;;
+            check)   python -m jobnoti check --report check-report.txt --json check-report.json
+                     { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
+          esac
+
+      - name: Upload check report
+        if: always() && env.COMMAND == 'check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-report
+          path: check-report.*
+          if-no-files-found: ignore
+
+      # The state is a cache, so the branch keeps a single orphan commit (no history growth).
+      # Runs even when sending some alerts failed: the program has already saved what it sent.
+      - name: Save state to the state branch
+        if: always() && env.COMMAND == 'run' && steps.secrets.outputs.ok == 'true' && hashFiles('state/state.json') != ''
+        run: |
+          blob=$(git hash-object -w state/state.json)
+          tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
+          commit=$(git -c user.name="job-noti" -c user.email="job-noti@users.noreply.github.com" \
+            commit-tree "$tree" -m "state $(date -u +%Y-%m-%dT%H:%M:%SZ)")
+          for i in 1 2 3; do git push --force origin "$commit:refs/heads/state" && exit 0; sleep $((i * 5)); done
+          exit 1

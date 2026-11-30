@@ -1,0 +1,255 @@
+{
+ "offset": 0,
+ "limit": 100,
+ "totalFound": 2,
+ "content": [
+  {
+   "id": "6000000001610686",
+   "name": "Strategic Account Executive, Benelux (Dutch speaking)",
+   "uuid": "9f9957c8-6561-4753-8ccc-0273666d3387",
+   "jobAdId": "c8af18f2-ef72-4631-94eb-abefe842a06a",
+   "defaultJobAd": false,
+   "refNumber": "R103149",
+   "company": {
+    "identifier": "Canva",
+    "name": "Canva"
+   },
+   "releasedDate": "2026-11-26T13:59:32.204Z",
+   "location": {
+    "city": "London",
+    "region": "England",
+    "country": "gb",
+    "remote": false,
+    "hybrid": true,
+    "latitude": "51.5072178",
+    "longitude": "-0.1275862",
+    "fullLocation": "London, England, United Kingdom"
+   },
+   "industry": {
+    "id": "computer_software",
+    "label": "Computer Software"
+   },
+   "department": {},
+   "function": {
+    "id": "sales",
+    "label": "Sales"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "not_applicable",
+    "label": "Not Applicable"
+   },
+   "customField": [
+    {
+     "fieldId": "651ba508aac0da4b9cbd91cb",
+     "fieldLabel": "Worker type",
+     "valueId": "d588c41a446c11de98360015c5e6daf6",
+     "valueLabel": "Employee"
+    },
+    {
+     "fieldId": "67db425d21ec03315da962cb",
+     "fieldLabel": "Org",
+     "valueId": "552b243cafd4100169ad594c750c0000",
+     "valueLabel": "Go To Market"
+    },
+    {
+     "fieldId": "651b8b8aaac0da4b9cbd91c9",
+     "fieldLabel": "Recruitment type",
+     "valueId": "2c2d396a-3d34-4286-8196-61a215221fd5",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "651ba0b93066d20abe11145b",
+     "fieldLabel": "Specialty",
+     "valueId": "220b5c7e743d01c7acafdaa7b8008513",
+     "valueLabel": "Sales & Success"
+    },
+    {
+     "fieldId": "651b8bc23066d20abe111459",
+     "fieldLabel": "Supergroup",
+     "valueId": "d7055559fd68100169cd0af372c80000",
+     "valueLabel": "Sales & Success"
+    },
+    {
+     "fieldId": "651ba1c7aac0da4b9cbd91ca",
+     "fieldLabel": "Role level",
+     "valueId": "S4",
+     "valueLabel": "S4"
+    },
+    {
+     "fieldId": "651b99e25ddc3c31d9224321",
+     "fieldLabel": "Group",
+     "valueId": "d72904e5618a1000e76b6ad1a9e80000",
+     "valueLabel": "EMEA Sales"
+    },
+    {
+     "fieldId": "651ba171eec5b66729429433",
+     "fieldLabel": "Subspecialty",
+     "valueId": "220b5c7e743d01c4f25814f4b7000713",
+     "valueLabel": "Account Management"
+    },
+    {
+     "fieldId": "COUNTRY",
+     "fieldLabel": "Country/Region",
+     "valueId": "fr",
+     "valueLabel": "France"
+    },
+    {
+     "fieldId": "6514d94a9c140e09b2e649f5",
+     "fieldLabel": "Brands",
+     "valueId": "default",
+     "valueLabel": "Canva"
+    },
+    {
+     "fieldId": "651b8a7b58759b40ab8abd45",
+     "fieldLabel": "Employment type",
+     "valueId": "01ca83be4eaa01d34208432ca5005301",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "651b8e51da1ddb62f488492c",
+     "fieldLabel": "Subgroup",
+     "valueId": "d72904e5618a1000e76b99a27a9b0000",
+     "valueLabel": "EMEA Strategic Sales"
+    },
+    {
+     "fieldId": "651ba22058759b40ab8abd46",
+     "fieldLabel": "Time type",
+     "valueId": "2ca83e80de45013371c1658ff3029500",
+     "valueLabel": "Full time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/Canva/postings/6000000001610686",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "6000000001610681",
+   "name": "Strategic Account Executive, Southern Europe (Italian and/or Spanish speaking)",
+   "uuid": "208db9cd-4df4-4dd2-9492-1c8b536a911e",
+   "jobAdId": "0c75e9b9-60ea-4622-9f70-7986b10f0371",
+   "defaultJobAd": false,
+   "refNumber": "R103176",
+   "company": {
+    "identifier": "Canva",
+    "name": "Canva"
+   },
+   "releasedDate": "2026-11-26T13:55:25.353Z",
+   "location": {
+    "city": "London",
+    "region": "England",
+    "country": "gb",
+    "remote": false,
+    "hybrid": true,
+    "latitude": "51.5072178",
+    "longitude": "-0.1275862",
+    "fullLocation": "London, England, United Kingdom"
+   },
+   "industry": {
+    "id": "computer_software",
+    "label": "Computer Software"
+   },
+   "department": {},
+   "function": {
+    "id": "sales",
+    "label": "Sales"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "not_applicable",
+    "label": "Not Applicable"
+   },
+   "customField": [
+    {
+     "fieldId": "651ba508aac0da4b9cbd91cb",
+     "fieldLabel": "Worker type",
+     "valueId": "d588c41a446c11de98360015c5e6daf6",
+     "valueLabel": "Employee"
+    },
+    {
+     "fieldId": "67db425d21ec03315da962cb",
+     "fieldLabel": "Org",
+     "valueId": "552b243cafd4100169ad594c750c0000",
+     "valueLabel": "Go To Market"
+    },
+    {
+     "fieldId": "651b8b8aaac0da4b9cbd91c9",
+     "fieldLabel": "Recruitment type",
+     "valueId": "2c2d396a-3d34-4286-8196-61a215221fd5",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "651ba0b93066d20abe11145b",
+     "fieldLabel": "Specialty",
+     "valueId": "220b5c7e743d01c7acafdaa7b8008513",
+     "valueLabel": "Sales & Success"
+    },
+    {
+     "fieldId": "651b8bc23066d20abe111459",
+     "fieldLabel": "Supergroup",
+     "valueId": "d7055559fd68100169cd0af372c80000",
+     "valueLabel": "Sales & Success"
+    },
+    {
+     "fieldId": "651ba1c7aac0da4b9cbd91ca",
+     "fieldLabel": "Role level",
+     "valueId": "S3",
+     "valueLabel": "S3"
+    },
+    {
+     "fieldId": "651b99e25ddc3c31d9224321",
+     "fieldLabel": "Group",
+     "valueId": "d72904e5618a1000e76b6ad1a9e80000",
+     "valueLabel": "EMEA Sales"
+    },
+    {
+     "fieldId": "651ba171eec5b66729429433",
+     "fieldLabel": "Subspecialty",
+     "valueId": "220b5c7e743d01c4f25814f4b7000713",
+     "valueLabel": "Account Management"
+    },
+    {
+     "fieldId": "COUNTRY",
+     "fieldLabel": "Country/Region",
+     "valueId": "fr",
+     "valueLabel": "France"
+    },
+    {
+     "fieldId": "6514d94a9c140e09b2e649f5",
+     "fieldLabel": "Brands",
+     "valueId": "default",
+     "valueLabel": "Canva"
+    },
+    {
+     "fieldId": "651b8a7b58759b40ab8abd45",
+     "fieldLabel": "Employment type",
+     "valueId": "01ca83be4eaa01d34208432ca5005301",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "651ba22058759b40ab8abd46",
+     "fieldLabel": "Time type",
+     "valueId": "2ca83e80de45013371c1658ff3029500",
+     "valueLabel": "Full time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/Canva/postings/6000000001610681",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  }
+ ]
+}
