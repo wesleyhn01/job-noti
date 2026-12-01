@@ -157,9 +157,18 @@ schedules:
   twice_daily:
     times: ["13:00", "20:00"]
     platforms: [workday, eightfold, workable]
+    # Between those times, every run reads just the first page (20 newest postings) of each site of
+    # these platforms: about 1 request per Workday board per hour, so new postings are announced within
+    # about an hour instead of up to 17. A blocked check stops the rest for that run; it never counts as
+    # the scheduled read and never marks a board. Remove a platform to turn its checks off.
+    quick_check: [workday]
 
 # --- Fetching ---------------------------------------------------------------------------------
-workers: 16                 # boards fetched in parallel
+workers: 16                 # boards fetched in parallel (shared by every platform not listed below)
+platform_workers:           # platforms with a lane of their own (they rate-limit hard): boards of a lane
+  workday: 2                # are read this many at a time, and never hold up the other platforms
+  eightfold: 1
+  workable: 1
 per_host_concurrency: 4     # max requests in flight per host
 host_groups:                # hosts that share one rate limit: max in flight across the whole group
   myworkdayjobs.com: 2
@@ -179,5 +188,12 @@ gone_recheck_days: 1        # ...is then read only once this many days
 # postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per poll for the
 # 430 Workday boards, about 80 minutes at the 0.5 s pacing above (spread over two hourly runs).
 workday_early_stop_pages: 3
+# On later reads, stop paging a site at the first page (20 postings) that holds only postings already
+# seen: 1 halves the requests of an unchanged board versus 2. 0 = do not stop at seen postings.
+workday_known_stop_pages: 1
+# A posting Workday lists out of order behind such a page would be missed by every read that stops
+# there, so at most once a day a tenant gets a deep read (down to the age cutoff instead). This many per
+# run, so they spread over the runs (430 tenants / 100 per run = each one about every 2 days).
+workday_deep_reads_per_run: 100
 # Eightfold boards whose careers page does not reveal the company domain: {board: domain}
 eightfold_domains: {}

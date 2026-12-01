@@ -226,7 +226,10 @@ class RunnerTest(unittest.TestCase):
                                            job(3, "Network Engineer", posted="2026-11-28T09:00:00Z")]
         self.fetcher.listings["acme"] = [job(9), job(10, "SOC Analyst", posted="2026-11-29")]
         r, sent, n = self.run_once()
-        self.assertEqual([x.title for x in n.sent], ["Network Engineer", "SOC Analyst", "Data Engineer"])
+        titles = [x.title for x in n.sent]
+        self.assertEqual(sorted(titles), ["Data Engineer", "Network Engineer", "SOC Analyst"])
+        # Each board is sent as soon as it is read: oldest first within the board, boards in any order.
+        self.assertLess(titles.index("Network Engineer"), titles.index("Data Engineer"))
 
     def test_failed_send_is_retried_next_run(self):
         self.seed()
@@ -399,6 +402,81 @@ class RunnerTest(unittest.TestCase):
         r, sent, n = self.run_once()
         self.assertEqual((self.state.outbox, self.state.pending), ({}, {}))
         self.assertEqual(r.report.posting_errors, 2)
+
+    def test_slow_platform_does_not_hold_up_the_others(self):
+        """Throttled platforms have their own lane, and each board's alerts go out as soon as it is read."""
+        import threading
+        release = threading.Event()
+        events = []
+
+        class Slow(FakeFetcher):
+            name = "slow"
+            def list_jobs(self, board, cutoff_days=None, known=None):
+                events.append(f"slow {board} started")
+                release.wait(5)  # held until the fast board's alert has gone out
+                return super().list_jobs(board, cutoff_days, known)
+
+        class Signal(Sink):
+            def send(self, n):
+                events.append(f"sent {n.title}")
+                super().send(n)
+                release.set()
+
+        slow = Slow()
+        slow.listings = {f"s{i}": [job(i)] for i in range(4)}
+        self.boards = [Board(f"Slow {i}", "slow", f"s{i}") for i in range(4)] + self.boards
+        self.cfg.update(workers=1, platform_workers={"slow": 1})
+        for b in self.boards:  # seeded, and the slow boards were read longest ago (so come first)
+            self.state.board(b.key).update(seeded_at="2026-11-01T00:00:00Z",
+                                           last_checked="2026-11-01T00:00:00Z" if b.ats == "slow" else "2026-11-30T19:00:00Z")
+        for key, ids in {"slow/s0": ["0"], "slow/s1": ["1"], "slow/s2": ["2"], "slow/s3": ["3"], "fake/capone": ["1"], "fake/acme": ["9"]}.items():
+            self.state.mark_seen(key, ids, NOW)
+        self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer")], "acme": [job(9)]}
+        r = Runner(dict(self.cfg), self.boards, self.state, http=Http(), log=lambda m: None, now=NOW)
+        r.fetchers = {"fake": self.fetcher, "slow": slow}
+        sent = r.run(notifier=Signal())
+        self.assertEqual([n.title for n in sent], ["Data Engineer"])
+        self.assertLess(events.index("sent Data Engineer"), events.index("slow s1 started"))  # before slow lane finished
+        self.assertTrue(release.is_set())
+
+    def quick_setup(self):
+        self.cfg["schedules"] = {"twice_daily": {"times": ["13:00", "20:00"], "platforms": ["fake"], "quick_check": ["fake"]}}
+        self.fetcher.supports_quick = True
+        self.fetcher.quick_calls = []
+        real = self.fetcher.list_jobs
+
+        def list_jobs(board, cutoff_days=None, known=None, quick=False):
+            if quick:
+                self.fetcher.quick_calls.append(board)
+            return real(board, cutoff_days, known)
+        self.fetcher.list_jobs = list_jobs
+        self.seed()  # 20:00 UTC = 3 PM ET: read on the 1 PM slot
+
+    def test_quick_check_between_scheduled_reads(self):
+        self.quick_setup()
+        last_checked = self.state.boards["fake/capone"]["last_checked"]
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))  # 4 PM ET: not due
+        self.assertEqual(sorted(self.fetcher.quick_calls), ["acme", "capone"])
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
+        self.assertEqual((r.report.boards_not_due, r.report.boards_quick), (2, 2))
+        self.assertEqual(self.state.boards["fake/capone"]["last_checked"], last_checked)  # still due at 8 PM
+        self.assertEqual(self.state.boards["fake/capone"]["last_quick"], "2026-11-30T21:00:00Z")
+        self.fetcher.quick_calls.clear()
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-01T01:30:00Z"))  # 8:30 PM ET: the full read
+        self.assertEqual((self.fetcher.quick_calls, r.report.boards_ok), ([], 2))
+        self.assertEqual(n.sent, [])  # nothing announced twice
+
+    def test_blocked_quick_checks_stop_and_never_mark_the_board(self):
+        from jobnoti.http import Blocked
+        self.quick_setup()
+        self.fetcher.listings["capone"] = Blocked("Cloudflare challenge")
+        self.fetcher.listings["acme"] = Blocked("Cloudflare challenge")
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))
+        self.assertEqual(len(self.fetcher.quick_calls), 1)  # the second check is skipped
+        self.assertEqual(r.report.quick_errors, 1)
+        self.assertEqual({b["status"] for b in self.state.boards.values()}, {"ok"})
+        self.assertEqual(r.report.boards_error, [])
 
     def test_preview_without_state(self):
         self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],

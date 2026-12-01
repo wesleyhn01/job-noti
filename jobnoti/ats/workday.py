@@ -14,6 +14,7 @@ runners (noted by job-board-aggregator); a challenge is reported as Blocked, nev
 from __future__ import annotations
 
 import re
+import threading
 
 from .. import dates
 from ..http import BoardGone, FetchError
@@ -49,6 +50,11 @@ class Workday(Fetcher):
     name = "workday"
 
     SITES_TTL_DAYS = 7
+
+    def __init__(self, http, cfg=None):
+        super().__init__(http, cfg)
+        self._deep_lock = threading.Lock()
+        self._deep_left = int(self.cfg.get("workday_deep_reads_per_run", 100) or 0)
 
     def _sites(self, host: str, refresh: bool = False) -> tuple[list[str], bool]:
         """Career sites from robots.txt, cached in state for a week (saves one request per tenant).
@@ -89,7 +95,10 @@ class Workday(Fetcher):
             raise FetchError(f"workday {site}: unexpected listing shape")
         return data
 
-    def list_jobs(self, board, cutoff_days=None, known=None):
+    supports_quick = True  # list_jobs(quick=True): the first page of each site only
+    DEEP_READ_HOURS = 24  # at least this often, a read ignores the stop at seen postings
+
+    def list_jobs(self, board, cutoff_days=None, known=None, quick=False):
         host, _, pinned = board.partition("/")
         host = host.lower()
         tenant = host.split(".")[0]
@@ -97,20 +106,35 @@ class Workday(Fetcher):
             sites, cached = [pinned], False
         else:
             sites, cached = self._sites(host)
+        # Workday's order is only roughly newest-first, so a posting listed behind a page of seen ones
+        # could be missed by every read that stops there: once a day a full read goes down to the age
+        # cutoff instead.
+        deep_key = f"workday-deep:{host}"
+        deep = not quick and known is not None and (
+            (dates.age_days((self.cache.get(deep_key) or {}).get("at"), dates.utcnow()) or 1e9) * 24 >= self.DEEP_READ_HOURS)
+        if deep:  # capped per run, so the deep reads of 400+ tenants spread over several runs
+            with self._deep_lock:
+                deep = self._deep_left > 0
+                self._deep_left -= deep
+        args = (host, tenant, sites, cutoff_days, None if deep else known, quick)
         try:
-            return self._list_sites(host, tenant, sites, cutoff_days, known)
+            listing = self._list_sites(*args)
         except FetchError as e:
             if not cached or "no career site answered" not in str(e):
                 raise
             # A cached site list went stale (site renamed): rediscover once.
             sites, _ = self._sites(host, refresh=True)
-            return self._list_sites(host, tenant, sites, cutoff_days, known)
+            listing = self._list_sites(host, tenant, sites, *args[3:])
+        if deep:
+            self.cache[deep_key] = {"at": dates.iso(dates.utcnow())}
+        return listing
 
-    def _list_sites(self, host, tenant, sites, cutoff_days, known=None):
-        # Early stop: Workday lists roughly newest-first but not strictly, so paging stops only after a
-        # margin of consecutive pages that are all older than the cutoff, or (on later reads) all
-        # already seen. See README.
+    def _list_sites(self, host, tenant, sites, cutoff_days, known=None, quick=False):
+        # Early stop: Workday lists roughly newest-first but not strictly, so paging stops after a margin
+        # of consecutive pages that are all older than the cutoff, or (on later reads) at a page of
+        # postings all seen already (workday_known_stop_pages). A quick check reads the first page only.
         stop_after = int(self.cfg.get("workday_early_stop_pages") or 0)
+        known_stop = int(self.cfg.get("workday_known_stop_pages", 1) or 0)
         jobs: dict[str, Job] = {}
         complete, found_site = True, False
         for site in sites:
@@ -123,6 +147,9 @@ class Workday(Fetcher):
             while True:
                 page = pages.pop()
                 self._add(host, site, page["jobPostings"], jobs)
+                if quick:
+                    complete = False
+                    break
                 if stop_after and cutoff_days is not None:
                     ages = [dates.posted_days_ago(p.get("postedOn")) for p in page["jobPostings"]]
                     if ages and all(a is not None and a > cutoff_days + 1 for a in ages):
@@ -132,10 +159,10 @@ class Workday(Fetcher):
                     if old_streak >= stop_after:
                         complete = False
                         break
-                if stop_after and known is not None:
+                if known_stop and known is not None:
                     paths = [p.get("externalPath") for p in page["jobPostings"]]
                     known_streak = known_streak + 1 if paths and all(x in known for x in paths) else 0
-                    if known_streak >= min(2, stop_after):
+                    if known_streak >= known_stop:
                         complete = False
                         break
                 if offset >= total or not page["jobPostings"] or offset >= PAGE * MAX_PAGES:

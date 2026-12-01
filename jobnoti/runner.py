@@ -7,15 +7,19 @@ Per posting, in order of cost:
              failed fetch is queued in the state (`pending`) and retried on the next runs, up to
              detail_retries, before the posting is matched on its listing data alone;
 4. profiles (final stage): salary, experience, clearance, and the profiles' rules for unknown values;
-5. dedupe (same company + title + location within dedupe_days), then one message per role, oldest first.
-   Messages that failed on earlier runs (`outbox`) go first; a failed send is queued there, never lost.
+5. dedupe (same company + title + location within dedupe_days), then one message per role, oldest first
+   within the board. Messages that failed on earlier runs (`outbox`) go first; a failed send is queued
+   there, never lost.
+
+Steps 3-5 run per board as soon as its listing arrives, so alerts go out while other boards are still
+being read. Boards on a twice-daily schedule can get a quick first-page check on the runs in between.
 """
 from __future__ import annotations
 
 import re
 import time
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
@@ -24,7 +28,7 @@ from .ats import make_fetchers
 from .config import Board, mentions_for
 from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
-from .http import BoardGone, BudgetExhausted, FetchError, Http
+from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
 from .models import Job, Listing
 from .notify import Notification, NotifyError
 from .places import detect_workplace, split_places
@@ -32,6 +36,10 @@ from .profiles import Posting
 from .schedule import Scheduler
 from .state import State, dedupe_key, job_key
 from .textutil import html_to_text, summarize
+
+
+class QuickSkipped(Exception):
+    """A quick check not made: its platform blocked an earlier one this run."""
 
 
 @dataclass
@@ -54,6 +62,8 @@ class RunReport:
     boards_skipped: int = 0
     boards_not_due: int = 0
     boards_deferred: list = field(default_factory=list)
+    boards_quick: int = 0  # first-page checks between scheduled reads
+    quick_errors: int = 0
     new_postings: int = 0
     details_fetched: int = 0
     notified: int = 0
@@ -97,14 +107,17 @@ class Runner:
         self.report = RunReport()
 
     # -- fetching ----------------------------------------------------------------------------------
-    def _list(self, b: Board):
+    def _list(self, b: Board, quick: bool = False):
         fetcher = self.fetchers.get(b.ats)
         if fetcher is None:
             return b, FetchError(f"no fetcher for platform '{b.ats}'")
+        if quick and b.ats in self._quick_off:
+            return b, QuickSkipped()
         seeded = self.state.is_seeded(b.key) and not self.preview
         known = set(self.state.seen.get(b.key, {})) if seeded else None
         try:
-            return b, fetcher.list_jobs(b.board, cutoff_days=self.cfg["max_age_days"], known=known)
+            kw = {"quick": True} if quick else {}
+            return b, fetcher.list_jobs(b.board, cutoff_days=self.cfg["max_age_days"], known=known, **kw)
         except (BoardGone, FetchError) as e:
             return b, e
         except Exception as e:  # a fetcher bug must not stop the other boards
@@ -115,7 +128,6 @@ class Runner:
         caller decides between retrying on a later run and alerting from the listing data."""
         if not c.job.needs_detail:
             return c, None
-        self.report.details_fetched += 1
         try:
             self.fetchers[c.board.ats].detail(c.board.board, c.job)
         except Exception as e:
@@ -159,76 +171,149 @@ class Runner:
         return True
 
     # -- main --------------------------------------------------------------------------------------
-    def run(self, dry_run: bool = False, notifier=None, limit: int | None = None, ignore_schedule: bool = False) -> list[Notification]:
-        budget = float(self.cfg.get("run_budget_minutes") or 0)
-        if budget:
-            self.http.deadline = time.monotonic() + budget * 60
-        todo = []
+    def _plan(self, ignore_schedule: bool) -> tuple[list[Board], list[Board]]:
+        """Boards to read in full this run, and boards that only get a quick first-page check."""
+        todo, quick = [], []
         for b in self.boards:
             last = self.state.boards.get(b.key, {}).get("last_checked")
             if self.state.should_skip_gone(b.key, self.now, self.cfg["gone_after_runs"], self.cfg["gone_recheck_days"],
                                            self.cfg["gone_after_hours"]):
                 self.report.boards_skipped += 1
-            elif not (ignore_schedule or self.preview) and not self.scheduler.is_due(b, last, self.now):
-                self.report.boards_not_due += 1
-            else:
+            elif ignore_schedule or self.preview or self.scheduler.is_due(b, last, self.now):
                 todo.append(b)
+            else:
+                self.report.boards_not_due += 1
+                fetcher = self.fetchers.get(b.ats)
+                if (self.scheduler.wants_quick_check(b) and getattr(fetcher, "supports_quick", False)
+                        and self.state.is_seeded(b.key) and self.state.boards.get(b.key, {}).get("status") == "ok"):
+                    quick.append(b)
         # Least recently checked first: if the time budget runs out, the boards left over rotate.
         todo.sort(key=lambda b: self.state.boards.get(b.key, {}).get("last_checked") or "")
-        self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule, "
-                 f"{self.report.boards_skipped} skipped as gone)...")
-        candidates: list[Candidate] = []
-        started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=self.cfg["workers"]) as ex:
-            futures = [ex.submit(self._list, b) for b in todo]
-            for i, fut in enumerate(as_completed(futures), 1):
-                b, res = fut.result()
-                try:
-                    candidates.extend(self._apply_listing(b, res))
-                except Exception as e:  # a bug on one board's listing: report it, keep going with the rest
-                    msg = f"internal error: {type(e).__name__}: {str(e)[:200]}"
-                    self.state.record_error(b.key, "error", msg, self.now)
-                    self.report.boards_error.append((b, msg))
-                if i % 100 == 0:
-                    self.log(f"  {i}/{len(todo)} boards done ({time.monotonic() - started:.0f}s, {self.http.stats['requests']} requests)")
-        self.log(f"Listings done in {time.monotonic() - started:.0f}s ({self.http.stats['requests']} requests): "
-                 f"{len(candidates)} new postings some profile may want")
+        quick.sort(key=lambda b: self.state.boards.get(b.key, {}).get("last_quick") or "")
+        return todo, quick
 
+    def _lane(self, b: Board) -> str:
+        return b.ats if b.ats in self._lane_sizes else "*"
+
+    def run(self, dry_run: bool = False, notifier=None, limit: int | None = None, ignore_schedule: bool = False) -> list[Notification]:
+        """Each board is handled as soon as its listing arrives: new postings get their detail pages in
+        the board's lane, then are matched and sent while other boards are still being read. Platforms
+        that rate-limit hard (config `platform_workers`) have lanes of their own, so they never hold up
+        the rest."""
+        budget = float(self.cfg.get("run_budget_minutes") or 0)
+        if budget:
+            self.http.deadline = time.monotonic() + budget * 60
+        todo, quick = self._plan(ignore_schedule)
+        self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule"
+                 + (f", {len(quick)} of them get a quick first-page check" if quick else "")
+                 + f", {self.report.boards_skipped} skipped as gone)...")
+        self._dry_run, self._notifier = dry_run, notifier
+        self._sent: list[Notification] = []
+        self._collected: list = []  # dry run / preview: (members, note), sorted and limited at the end
+        self._send_failures_in_a_row = 0
+        self._quick_off: set[str] = set()  # platforms whose quick checks are blocked this run
+        if not dry_run:
+            self._send_items(self._outbox_items())  # earlier failures first
+        self._batch_keys: set[str] = self.state.outbox_dkeys()  # still queued: counts as sent for dedupe
+
+        self._lane_sizes = {str(k).lower(): max(1, int(v)) for k, v in (self.cfg.get("platform_workers") or {}).items()}
+        lanes: dict[str, ThreadPoolExecutor] = {}
+
+        def submit(b: Board, fn, *args):
+            lane = self._lane(b)
+            if lane not in lanes:
+                lanes[lane] = ThreadPoolExecutor(max_workers=self._lane_sizes.get(lane, self.cfg["workers"]),
+                                                 thread_name_prefix=f"lane-{lane}")
+            return lanes[lane].submit(fn, *args)
+
+        futures: dict = {}  # future -> ("list", board, quick) | ("detail", batch)
+        for b in todo:
+            futures[submit(b, self._list, b)] = ("list", b, False)
+        for b in quick:  # after the full reads of the same lane (each lane runs in submission order)
+            futures[submit(b, self._list, b, True)] = ("list", b, True)
         if not self.preview:
-            retry = [c for c in self._pending_candidates() if c.key not in {x.key for x in candidates}]
-            if retry:
-                self.log(f"Retrying {len(retry)} detail page(s) that failed on earlier runs")
-            candidates = retry + candidates
-        with ThreadPoolExecutor(max_workers=self.cfg["workers"]) as ex:
-            results = list(ex.map(self._detail, candidates))
-        enriched = [c for c, err in results if self._settle_detail(c, err)]
+            by_board: dict[str, list[Candidate]] = defaultdict(list)
+            for c in self._pending_candidates():
+                by_board[c.board.key].append(c)
+            if by_board:
+                self.log(f"Retrying {sum(map(len, by_board.values()))} detail page(s) that failed on earlier runs")
+            for cands in by_board.values():
+                self._submit_details(cands, submit, futures)
 
-        batch_keys: set[str] = self.state.outbox_dkeys()  # queued messages count as sent for dedupe
-        notes = [(c, n) for c in enriched if (n := self._safe_finalize(c, batch_keys))]
-        groups = self._group(notes)
-        groups.sort(key=lambda g: g[1].sort_key)
-        if limit is not None:
-            groups = groups[-limit:] if limit else []
+        started, lists_done, n_lists = time.monotonic(), 0, len(todo) + len(quick)
+        try:
+            while futures:
+                done, _ = wait(list(futures), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    task = futures.pop(fut)
+                    if task[0] == "list":
+                        _, b, is_quick = task
+                        lists_done += 1
+                        try:
+                            cands = self._apply_listing(b, fut.result()[1], quick=is_quick)
+                        except Exception as e:  # a bug on one board's listing: report it, keep going
+                            msg = f"internal error: {type(e).__name__}: {str(e)[:200]}"
+                            self.state.record_error(b.key, "error", msg, self.now)
+                            self.report.boards_error.append((b, msg))
+                            cands = []
+                        if cands:
+                            self._submit_details(cands, submit, futures)
+                        if lists_done % 100 == 0:
+                            self.log(f"  {lists_done}/{n_lists} boards read ({time.monotonic() - started:.0f}s, "
+                                     f"{self.http.stats['requests']} requests, {len(self._sent)} sent)")
+                    else:
+                        batch = task[1]
+                        batch["results"].append(fut.result())
+                        if len(batch["results"]) == batch["size"]:  # the board's last detail page is in
+                            self._deliver(batch["results"])
+        finally:
+            for ex in lanes.values():
+                ex.shutdown(wait=False, cancel_futures=True)
+        self.log(f"Done in {time.monotonic() - started:.0f}s ({self.http.stats['requests']} requests)")
+
         if dry_run:
+            groups = sorted(self._collected, key=lambda g: g[1].sort_key)
+            if limit is not None:
+                groups = groups[-limit:] if limit else []
             self.report.notified = len(groups)
             return [n for _, n in groups]
-        sent = self._send_all(notifier, groups)
-        self.report.notified = len(sent)
+        self.report.notified = len(self._sent)
         self.state.prune(self.now, dedupe_days=self.cfg["dedupe_days"], queue_days=self.cfg["max_age_days"] + 1)
-        return sent
+        return self._sent
+
+    def _submit_details(self, cands: list[Candidate], submit, futures: dict) -> None:
+        """One task per posting (details of one board run in parallel within its lane), delivered together."""
+        batch = {"size": len(cands), "results": []}
+        for c in cands:
+            futures[submit(c.board, self._detail, c)] = ("detail", batch)
+
+    def _deliver(self, results: list[tuple[Candidate, Exception | None]]) -> None:
+        """Match one board's enriched postings and send them (or collect them, in a dry run), oldest first."""
+        for c, err in results:
+            if c.job.needs_detail:
+                self.report.details_fetched += 1
+        enriched = [c for c, err in results if self._settle_detail(c, err)]
+        notes = [(c, n) for c in enriched if (n := self._safe_finalize(c, self._batch_keys))]
+        groups = sorted(self._group(notes), key=lambda g: g[1].sort_key)
+        if self._dry_run:
+            self._collected.extend(groups)
+            return
+        items = []
+        for members, n in groups:
+            m = [{"key": c.key, "dkey": dedupe_key(c.board.company, c.job.title, c.job.location)} for c in members]
+            items.append((members[0].key, n, m, members[0].posted, 0))
+        self._send_items(items)
 
     # -- sending -----------------------------------------------------------------------------------
     MAX_CONSECUTIVE_SEND_FAILURES = 3  # Discord looks down: queue the rest instead of waiting on each
 
-    def _send_all(self, notifier, groups) -> list[Notification]:
-        """Send the queued messages of earlier runs first, then this run's. A message that fails is kept
-        in the state's outbox and retried on later runs, whatever its board's listing does next."""
-        st, sent = self.state, []
-        items = []  # (outbox key, note, members [{key, dkey}], posted, previous attempts)
-        for key, e in sorted(st.outbox.items(), key=lambda kv: kv[1]["note"].get("sort_key") or 0):
+    def _outbox_items(self) -> list:
+        """Messages queued by earlier runs, oldest posting first; entries too old or unreadable are dropped."""
+        st, items = self.state, []
+        for key, e in sorted(st.outbox.items(), key=lambda kv: (kv[1].get("note") or {}).get("sort_key") or 0):
             age = dates.age_days(e.get("posted"), self.now)
             if age is not None and age > self.cfg["max_age_days"]:
-                self._drop_queued(key, e["members"], "too old to send")
+                self._drop_queued(key, e.get("members") or [], "too old to send")
                 continue
             try:
                 note = Notification.from_dict(e["note"])
@@ -242,35 +327,35 @@ class Runner:
             items.append((key, note, members, e.get("posted"), int(e.get("attempts") or 0)))
         if items:
             self.log(f"Resending {len(items)} message(s) that failed on earlier runs")
-        for members, n in groups:
-            m = [{"key": c.key, "dkey": dedupe_key(c.board.company, c.job.title, c.job.location)} for c in members]
-            items.append((members[0].key, n, m, members[0].posted, 0))
+        return items
 
-        failures_in_a_row = 0
+    def _send_items(self, items) -> None:
+        """Send (outbox key, note, members [{key, dkey}], posted, previous attempts) items. A message that
+        fails is kept in the state's outbox and retried on later runs, whatever its board does next."""
+        st = self.state
         for key, n, members, posted, attempts in items:
-            if failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
+            if self._send_failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
                 self._queue(key, n, members, posted, attempts)  # not tried: no attempt used
                 continue
             try:
-                notifier.send(n)
+                self._notifier.send(n)
             except NotifyError as e:
-                failures_in_a_row += 1
+                self._send_failures_in_a_row += 1
                 self.report.send_failed += 1
                 self.log(f"  send failed for {key}: {e}")
                 if e.permanent or attempts + 1 >= int(self.cfg.get("send_retries") or 1):
                     self._drop_queued(key, members, f"giving up after {attempts + 1} attempt(s): {e}")
                 else:
                     self._queue(key, n, members, posted, attempts + 1)
+                if self._send_failures_in_a_row == self.MAX_CONSECUTIVE_SEND_FAILURES:
+                    self.log(f"  {self.MAX_CONSECUTIVE_SEND_FAILURES} sends failed in a row: the rest of this run is queued")
                 continue
-            failures_in_a_row = 0
+            self._send_failures_in_a_row = 0
             st.outbox.pop(key, None)
-            sent.append(n)
+            self._sent.append(n)
             for m in members:
                 st.mark_notified(m["dkey"], self.now)
                 st.record_job(m["key"], self.now, status="notified", notified_at=dates.iso(dates.utcnow()))
-        if failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
-            self.log(f"  {self.MAX_CONSECUTIVE_SEND_FAILURES} sends failed in a row: the rest is queued for the next run")
-        return sent
 
     def _queue(self, key, n: Notification, members, posted, attempts: int) -> None:
         prev = self.state.outbox.get(key) or {}
@@ -286,7 +371,9 @@ class Runner:
             self.state.record_job(m["key"], self.now, status="send_failed")
 
     # -- per board ---------------------------------------------------------------------------------
-    def _apply_listing(self, b: Board, res) -> list[Candidate]:
+    def _apply_listing(self, b: Board, res, quick: bool = False) -> list[Candidate]:
+        if quick:
+            return self._apply_quick(b, res)
         st = self.state
         if isinstance(res, BudgetExhausted):
             # Out of time, not a board problem: nothing recorded, so it is still due next run.
@@ -331,6 +418,29 @@ class Runner:
         self.report.boards_ok += 1
         self.report.new_postings += len(new)
 
+        return self._screen_all(b, new)
+
+    def _apply_quick(self, b: Board, res) -> list[Candidate]:
+        """A first-page check between scheduled reads: new ids on it are announced now. It never counts
+        as the board's scheduled read (last_checked is untouched) and its errors never mark the board."""
+        st = self.state
+        if isinstance(res, Exception):
+            if isinstance(res, Blocked) and b.ats not in self._quick_off:
+                self._quick_off.add(b.ats)  # blocked: no more quick checks on this platform this run
+                self.log(f"  quick checks of {b.ats} stopped for this run: {str(res)[:120]}")
+            if not isinstance(res, QuickSkipped):
+                self.report.quick_errors += 1
+            return []
+        jobs = [j for j in res.jobs if j.id and j.title]
+        seen = st.seen_ids(b.key)
+        new = [j for j in jobs if j.id not in seen]
+        st.mark_seen(b.key, (j.id for j in jobs), self.now, full=False)
+        st.board(b.key)["last_quick"] = dates.iso(self.now)
+        self.report.boards_quick += 1
+        self.report.new_postings += len(new)
+        return self._screen_all(b, new)
+
+    def _screen_all(self, b: Board, new: list[Job]) -> list[Candidate]:
         out = []
         for j in new:
             try:

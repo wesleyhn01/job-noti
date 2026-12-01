@@ -40,15 +40,22 @@ class Scheduler:
         self.tz = ZoneInfo(cfg["timezone"])
         self.schedules: dict[str, list[dtime]] = {}
         self.by_platform: dict[str, str] = {}
+        self.quick: dict[str, set[str]] = {}  # schedule -> platforms checked on page 1 between its times
         for name, spec in (cfg.get("schedules") or {}).items():
             self.schedules[name] = parse_times(spec.get("times"))
             for ats in spec.get("platforms") or []:
                 self.by_platform[str(ats).lower()] = name
+            self.quick[name] = {str(a).lower() for a in spec.get("quick_check") or []}
 
     def schedule_of(self, board) -> str:
         """Board-level `schedule:` in companies.yaml wins, then the platform's schedule, else every run."""
         name = getattr(board, "schedule", None) or self.by_platform.get(board.ats) or EVERY_RUN
         return name if name in self.schedules else EVERY_RUN
+
+    def wants_quick_check(self, board) -> bool:
+        """Between its scheduled reads, the board gets a cheap first-page check on every run."""
+        name = self.schedule_of(board)
+        return name != EVERY_RUN and board.ats in self.quick.get(name, set())
 
     def is_due(self, board, last_checked: str | None, now: datetime) -> bool:
         name = self.schedule_of(board)

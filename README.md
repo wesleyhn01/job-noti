@@ -139,15 +139,26 @@ go live mostly 10 AM–7 PM Eastern, peaking noon–4 PM, and 1 PM + 8 PM gives 
 5 hours versus 6.2 for 9 AM + 5 PM. (Those three platforms publish only dates, so their own hours
 could not be measured.)
 
+Between those two reads, every hourly run also gives each Workday board a **quick check**: the first
+page (20 newest postings) of each career site, about one request per board. New postings on it are
+announced within about an hour instead of up to 17. A quick check never counts as the scheduled read
+and never marks a board; if Workday blocks one, the rest are skipped for that run (`quick_check` under
+`schedules` in `config.yaml`; remove `workday` from it to turn this off).
+
 **Speed.** Measured on the 315 Greenhouse/Ashby/Lever/SmartRecruiters boards: the first run reads
 197 MB; every later hourly run about **6 MB in under a minute**, because:
+
+- each board is handled as soon as its listing arrives: its new postings' detail pages are fetched,
+  matched and sent while other boards are still being read, so an alert does not wait for the run;
+- platforms that rate-limit hard (Workday, Eightfold, Workable: `platform_workers`) are read in lanes
+  of their own, so their pacing never holds up the other platforms' boards;
 
 - listings are requested with their ETag and unchanged boards answer `304 Not Modified` (no body);
   Lever, which lists in no fixed order, keeps an ETag per page and skips unchanged pages;
 - Greenhouse is listed without descriptions (35 MB → 2.9 MB for SpaceX alone) and only matching
   postings' pages are fetched;
-- platforms that list newest-first (SmartRecruiters, Oracle, and Workday with a 2-page margin) stop
-  paging at postings already seen;
+- platforms that list newest-first (SmartRecruiters, Oracle, Workday, and Eightfold boards proven to
+  list newest first by a weekly probe) stop paging at a page of postings already seen;
 - details (description, exact date, pay) are fetched only for new postings some profile could still
   want after checking title, company, location and workplace;
 - requests are paced per platform (Workday 0.5 s, Eightfold 1.5 s, Workable 3 s apart), Workday site
@@ -184,9 +195,13 @@ method where they differ.
   then add the repository variable `RUNNER_LABEL` = `self-hosted`. On a public repository keep
   *Require approval for all outside collaborators* on, or make the repository private.
 - **Workday paging stops early:** after 3 consecutive pages (60 postings) all older than 15 days, or
-  2 pages all already seen. Its order is newest-first but not strictly (7 out-of-order steps in 440
-  sampled Cisco postings); `workday_early_stop_pages: 0` reads everything.
-- Twice-daily platforms alert up to ~7 h (daytime) or ~17 h (overnight) after a posting goes up.
+  1 page all already seen (`workday_known_stop_pages`). Its order is newest-first but not strictly (7
+  out-of-order steps in 440 sampled Cisco postings), so each tenant also gets a deep read down to the
+  age cutoff about every 2 days (`workday_deep_reads_per_run`); `workday_early_stop_pages: 0` reads everything.
+- Eightfold and Workable alert up to ~7 h (daytime) or ~17 h (overnight) after a posting goes up;
+  Workday about an hour, through its quick checks, unless they are blocked.
+- **Phenom** ignores sort requests and lists in no date order, so its boards are read in full each
+  run (a few requests each).
 - **Comeet** has no publish date (first seen is used) and needs the company uid (`comeet/<name>/<uid>`);
   the CSV's two Comeet companies' uids come from open-jobs.
 - Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).

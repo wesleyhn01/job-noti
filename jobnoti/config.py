@@ -29,6 +29,7 @@ DEFAULTS = {
     "skills": [],
     "schedules": {},
     "workers": 16,
+    "platform_workers": {"workday": 2, "eightfold": 1, "workable": 1},
     "per_host_concurrency": 4,
     "host_groups": {"myworkdayjobs.com": 2, "eightfold.ai": 1, "workable.com": 1},
     "pacing": {"myworkdayjobs.com": 0.5, "eightfold.ai": 1.5, "workable.com": 3.0},
@@ -38,6 +39,8 @@ DEFAULTS = {
     "gone_after_hours": 72,
     "gone_recheck_days": 1,
     "workday_early_stop_pages": 3,
+    "workday_known_stop_pages": 1,
+    "workday_deep_reads_per_run": 100,
     "eightfold_domains": {},
 }
 
