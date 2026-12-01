@@ -13,7 +13,12 @@ WORKPLACE_LABEL = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site"}
 
 
 class NotifyError(Exception):
-    """Sending failed. The message never contains the webhook URL."""
+    """Sending failed. The message never contains the webhook URL. `permanent`: Discord rejected this
+    message itself (HTTP 4xx other than 429), so sending it again cannot succeed."""
+
+    def __init__(self, message: str, permanent: bool = False):
+        super().__init__(message)
+        self.permanent = permanent
 
 
 @dataclass
@@ -55,6 +60,17 @@ class Notification:
         if self.footer():
             e["footer"] = {"text": self.footer()[:2048]}
         return e
+
+    def to_dict(self) -> dict:
+        d = dict(self.__dict__)
+        d["also"] = [list(x) for x in self.also]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Notification":
+        d = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
+        d["also"] = [tuple(x) for x in d.get("also") or []]
+        return cls(**d)
 
     def render_text(self, alias: dict[str, str]) -> str:
         """Plain-text preview. User ids are shown as @user1, @user2... (`alias` maps id -> label)."""
@@ -114,7 +130,9 @@ class DiscordWebhook:
                 self.sleep(2 ** attempt)
                 continue
             if resp.status_code >= 400:
-                raise NotifyError(f"Discord answered HTTP {resp.status_code}: {resp.text[:200]}")
+                # 401/403/404 mean the webhook itself is broken, not this message: retry those later.
+                permanent = resp.status_code not in (401, 403, 404)
+                raise NotifyError(f"Discord answered HTTP {resp.status_code}: {resp.text[:200]}", permanent=permanent)
             return
         raise NotifyError("Discord kept rate-limiting or failing; giving up on this message")
 

@@ -17,6 +17,8 @@ DEFAULTS = {
     "max_age_days": 14,
     "dedupe_days": 7,
     "seen_retention_days": 30,
+    "detail_retries": 3,
+    "send_retries": 24,
     "combine_locations": True,
     "summary_max_chars": 200,
     "requirements_max_chars": 150,

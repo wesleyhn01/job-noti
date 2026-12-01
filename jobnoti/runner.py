@@ -3,9 +3,12 @@
 Per posting, in order of cost:
 1. listing:  id not seen before on this board, title in some category, listing date within max_age;
 2. profiles (listing stage): some profile could want it (title, company, location/workplace if shown);
-3. detail:   the posting page is fetched only now, and only on platforms whose listing lacks it;
+3. detail:   the posting page is fetched only now, and only on platforms whose listing lacks it; a
+             failed fetch is queued in the state (`pending`) and retried on the next runs, up to
+             detail_retries, before the posting is matched on its listing data alone;
 4. profiles (final stage): salary, experience, clearance, and the profiles' rules for unknown values;
 5. dedupe (same company + title + location within dedupe_days), then one message per role, oldest first.
+   Messages that failed on earlier runs (`outbox`) go first; a failed send is queued there, never lost.
 """
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ class Candidate:
     job: Job
     key: str
     first_seen: str
+    posted: str | None = None  # the time the alert shows (posted date, else first seen), set when matched
 
 
 @dataclass
@@ -54,6 +58,7 @@ class RunReport:
     details_fetched: int = 0
     notified: int = 0
     send_failed: int = 0
+    detail_queued: int = 0  # detail fetch failed: retried next run
     skipped_old: int = 0
     skipped_dup: int = 0
     matched: Counter = field(default_factory=Counter)  # profile -> postings matched
@@ -104,14 +109,49 @@ class Runner:
         except Exception as e:  # a fetcher bug must not stop the other boards
             return b, FetchError(f"{type(e).__name__}: {str(e)[:200]}")
 
-    def _detail(self, c: Candidate) -> Candidate:
-        if c.job.needs_detail:
-            self.report.details_fetched += 1
-            try:
-                self.fetchers[c.board.ats].detail(c.board.board, c.job)
-            except Exception as e:  # keep the listing data; the alert still goes out
-                self.log(f"  detail failed for {c.key}: {type(e).__name__}: {str(e)[:150]}")
-        return c
+    def _detail(self, c: Candidate) -> tuple[Candidate, Exception | None]:
+        """Fetch the posting's detail page when the listing lacks it. Returns the error, if any: the
+        caller decides between retrying on a later run and alerting from the listing data."""
+        if not c.job.needs_detail:
+            return c, None
+        self.report.details_fetched += 1
+        try:
+            self.fetchers[c.board.ats].detail(c.board.board, c.job)
+        except Exception as e:
+            self.log(f"  detail failed for {c.key}: {type(e).__name__}: {str(e)[:150]}")
+            return c, e
+        return c, None
+
+    def _pending_candidates(self) -> list[Candidate]:
+        """Postings whose detail fetch failed on an earlier run, for boards in this run's selection."""
+        boards = {b.key: b for b in self.boards}
+        out = []
+        for key, e in list(self.state.pending.items()):
+            b = boards.get(e.get("board"))
+            if b is None or b.ats not in self.fetchers:
+                continue  # board paused or not selected (--only): kept for a later run
+            rec = self.state.jobs.get(key) or {}
+            out.append(Candidate(b, Job.from_dict(e["job"]), key, rec.get("first_seen") or e.get("queued_at")))
+        return out
+
+    def _settle_detail(self, c: Candidate, err: Exception | None) -> bool:
+        """True when the candidate goes on to matching; False when it waits for another detail attempt."""
+        st = self.state
+        if err is None:
+            st.pending.pop(c.key, None)
+            return True
+        prev = st.pending.get(c.key) or {}
+        # Running out of time is not the posting's fault: it does not use up an attempt.
+        attempts = int(prev.get("attempts") or 0) + (0 if isinstance(err, BudgetExhausted) else 1)
+        if attempts < int(self.cfg.get("detail_retries") or 0):
+            st.pending[c.key] = {"board": c.board.key, "job": c.job.to_dict(), "attempts": attempts,
+                                 "queued_at": prev.get("queued_at") or dates.iso(self.now), "error": str(err)[:200]}
+            st.record_job(c.key, self.now, status="detail_retry")
+            self.report.detail_queued += 1
+            return False
+        st.pending.pop(c.key, None)
+        self.log(f"  {c.key}: detail failed {attempts} time(s); matching on the listing data alone")
+        return True
 
     # -- main --------------------------------------------------------------------------------------
     def run(self, dry_run: bool = False, notifier=None, limit: int | None = None, ignore_schedule: bool = False) -> list[Notification]:
@@ -143,35 +183,90 @@ class Runner:
         self.log(f"Listings done in {time.monotonic() - started:.0f}s ({self.http.stats['requests']} requests): "
                  f"{len(candidates)} new postings some profile may want")
 
+        if not self.preview:
+            retry = [c for c in self._pending_candidates() if c.key not in {x.key for x in candidates}]
+            if retry:
+                self.log(f"Retrying {len(retry)} detail page(s) that failed on earlier runs")
+            candidates = retry + candidates
         with ThreadPoolExecutor(max_workers=self.cfg["workers"]) as ex:
-            enriched = list(ex.map(self._detail, candidates))
+            results = list(ex.map(self._detail, candidates))
+        enriched = [c for c, err in results if self._settle_detail(c, err)]
 
-        batch_keys: set[str] = set()
+        batch_keys: set[str] = self.state.outbox_dkeys()  # queued messages count as sent for dedupe
         notes = [(c, n) for c in enriched if (n := self._finalize(c, batch_keys))]
         groups = self._group(notes)
         groups.sort(key=lambda g: g[1].sort_key)
         if limit is not None:
             groups = groups[-limit:] if limit else []
-        sent: list[Notification] = []
+        if dry_run:
+            self.report.notified = len(groups)
+            return [n for _, n in groups]
+        sent = self._send_all(notifier, groups)
+        self.report.notified = len(sent)
+        self.state.prune(self.now, dedupe_days=self.cfg["dedupe_days"], queue_days=self.cfg["max_age_days"] + 1)
+        return sent
+
+    # -- sending -----------------------------------------------------------------------------------
+    MAX_CONSECUTIVE_SEND_FAILURES = 3  # Discord looks down: queue the rest instead of waiting on each
+
+    def _send_all(self, notifier, groups) -> list[Notification]:
+        """Send the queued messages of earlier runs first, then this run's. A message that fails is kept
+        in the state's outbox and retried on later runs, whatever its board's listing does next."""
+        st, sent = self.state, []
+        items = []  # (outbox key, note, members [{key, dkey}], posted, previous attempts)
+        for key, e in sorted(st.outbox.items(), key=lambda kv: kv[1]["note"].get("sort_key") or 0):
+            age = dates.age_days(e.get("posted"), self.now)
+            if age is not None and age > self.cfg["max_age_days"]:
+                self._drop_queued(key, e["members"], "too old to send")
+                continue
+            note = Notification.from_dict(e["note"])
+            if e.get("posted"):  # "3 hours ago" was right when it was queued, not now
+                note.posted = dates.format_posted(e["posted"], self.now, self.tz, self.cfg["timezone_label"])
+            items.append((key, note, e["members"], e.get("posted"), int(e.get("attempts") or 0)))
+        if items:
+            self.log(f"Resending {len(items)} message(s) that failed on earlier runs")
         for members, n in groups:
-            if dry_run:
-                sent.append(n)
+            m = [{"key": c.key, "dkey": dedupe_key(c.board.company, c.job.title, c.job.location)} for c in members]
+            items.append((members[0].key, n, m, members[0].posted, 0))
+
+        failures_in_a_row = 0
+        for key, n, members, posted, attempts in items:
+            if failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
+                self._queue(key, n, members, posted, attempts)  # not tried: no attempt used
                 continue
             try:
                 notifier.send(n)
             except NotifyError as e:
+                failures_in_a_row += 1
                 self.report.send_failed += 1
-                self.log(f"  send failed for {members[0].key}: {e}")
-                for c in members:  # not marked seen: retried on the next run
-                    self.state.seen_ids(c.board.key).pop(c.job.id, None)
+                self.log(f"  send failed for {key}: {e}")
+                if e.permanent or attempts + 1 >= int(self.cfg.get("send_retries") or 1):
+                    self._drop_queued(key, members, f"giving up after {attempts + 1} attempt(s): {e}")
+                else:
+                    self._queue(key, n, members, posted, attempts + 1)
                 continue
+            failures_in_a_row = 0
+            st.outbox.pop(key, None)
             sent.append(n)
-            for c in members:
-                self.state.mark_notified(dedupe_key(c.board.company, c.job.title, c.job.location), self.now)
-                self.state.record_job(c.key, self.now, status="notified", notified_at=dates.iso(dates.utcnow()))
-        self.report.notified = len(sent)
-        self.state.prune(self.now, dedupe_days=self.cfg["dedupe_days"])
+            for m in members:
+                st.mark_notified(m["dkey"], self.now)
+                st.record_job(m["key"], self.now, status="notified", notified_at=dates.iso(dates.utcnow()))
+        if failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
+            self.log(f"  {self.MAX_CONSECUTIVE_SEND_FAILURES} sends failed in a row: the rest is queued for the next run")
         return sent
+
+    def _queue(self, key, n: Notification, members, posted, attempts: int) -> None:
+        prev = self.state.outbox.get(key) or {}
+        self.state.outbox[key] = {"note": n.to_dict(), "posted": posted, "members": members, "attempts": attempts,
+                                  "queued_at": prev.get("queued_at") or dates.iso(self.now)}
+        for m in members:
+            self.state.record_job(m["key"], self.now, status="send_retry")
+
+    def _drop_queued(self, key, members, why: str) -> None:
+        self.state.outbox.pop(key, None)
+        self.log(f"  dropped message for {key}: {why}")
+        for m in members:
+            self.state.record_job(m["key"], self.now, status="send_failed")
 
     # -- per board ---------------------------------------------------------------------------------
     def _apply_listing(self, b: Board, res) -> list[Candidate]:
@@ -268,7 +363,7 @@ class Runner:
             return None
         if not j.posted_at and self.preview:
             return None  # preview without saved state: "first seen now" would be meaningless
-        posted = j.posted_at or c.first_seen
+        posted = c.posted = j.posted_at or c.first_seen
         age = dates.age_days(posted, self.now)
         if age is not None and age > self.cfg["max_age_days"]:
             st.record_job(c.key, self.now, status="old")
