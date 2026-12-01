@@ -19,6 +19,9 @@ max_skills: 4
 max_age_days: 14          # skip postings older than this (by posted date, else first seen)
 dedupe_days: 7            # same company + title + location within this window = one posting (all profiles)
 seen_retention_days: 30   # forget a job id this long after it last appeared in its listing
+# Failed work is queued in the state and retried on the next runs (never lost to an unchanged listing):
+detail_retries: 3         # runs that try a matching posting's detail page before alerting from the listing alone
+send_retries: 24          # runs that try a Discord message that failed (also dropped once older than max_age_days)
 
 # --- Title categories -------------------------------------------------------------------------
 # Profiles pick categories by name (profiles.yaml `categories`). A title is in a category when any of

@@ -115,8 +115,13 @@ Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHO
 an id not seen before is new. The first read of a board seeds it silently. A new posting is sent if
 some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
 seen), and the same company + title + location was not sent in the last 7 days (`dedupe_days`).
-Several new postings are sent oldest first, honouring Discord's 429 `retry_after`; a message that
-fails is retried next run. `posted_at` and `first_seen` (written once) are kept per matched posting.
+Several new postings are sent oldest first, honouring Discord's 429 `retry_after`. A message that
+fails is kept in the state's outbox and resent first on the next runs (up to `send_retries` runs,
+until it is older than `max_age_days`, or at once dropped if Discord rejects the message itself);
+after 3 failures in a row the rest of the run is queued without trying. A matching posting whose
+detail page fails to load is retried on the next runs (`detail_retries`, default 3; running out of
+time does not count) before it is matched on its listing data alone, so a timeout never filters it
+out for good. `posted_at` and `first_seen` (written once) are kept per matched posting.
 
 **Errors never close jobs.** A failed fetch, a bot challenge or a sudden empty listing leaves the
 board's ids untouched; ids are forgotten 30 days after they stop appearing in a successful listing,

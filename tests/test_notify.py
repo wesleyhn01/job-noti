@@ -91,6 +91,23 @@ class NotifyTest(unittest.TestCase):
             DiscordWebhook(URL, session=s).send(note())
         self.assertNotIn("SECRET", str(cm.exception))
 
+    def test_permanent_only_when_discord_rejects_the_message(self):
+        for status, permanent in ((400, True), (413, True), (404, False), (401, False)):
+            s = FakeSession([make_response(URL, status, {"message": "x"})])
+            with self.assertRaises(NotifyError) as cm:
+                DiscordWebhook(URL, session=s).send(note())
+            self.assertEqual(cm.exception.permanent, permanent, status)
+        s = FakeSession([make_response(URL, 503, "down")] * 6)
+        with self.assertRaises(NotifyError) as cm:
+            DiscordWebhook(URL, session=s, sleep=lambda x: None).send(note())
+        self.assertFalse(cm.exception.permanent)
+
+    def test_notification_roundtrips_through_json(self):
+        import json
+        n = note()
+        n.also = [("Plano, TX", "https://example.com/2")]
+        self.assertEqual(Notification.from_dict(json.loads(json.dumps(n.to_dict()))), n)
+
     def test_rejects_non_discord_url(self):
         with self.assertRaises(NotifyError) as cm:
             DiscordWebhook("https://example.com/hook?secret=1")

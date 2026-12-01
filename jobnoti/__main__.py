@@ -74,7 +74,8 @@ def _summary(r, cfg, preview: bool) -> None:
         f"{r.boards_not_due} not due on their schedule, {len(r.boards_deferred)} deferred to next run (out of time), "
         f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious")
     log(f"Postings: {r.new_postings} new, {r.details_fetched} detail pages fetched, {r.notified} {'previewed' if preview else 'sent'}, "
-        f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures")
+        f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures, "
+        f"{r.detail_queued} detail pages to retry")
     for p in cfg["profiles"]:
         rej = ", ".join(f"{k} {v}" for k, v in r.rejected[p.name].most_common()) or "none"
         log(f"  profile '{p.name}': {r.matched[p.name]} matched; filtered out by {rej}")
@@ -118,6 +119,8 @@ def cmd_run(args) -> int:
     state = State.load(args.state)
     runner = Runner(cfg, boards, state, log=log)
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
+    if state.outbox or state.pending:
+        log(f"Queued for the next run: {len(state.outbox)} message(s) to resend, {len(state.pending)} detail page(s) to retry")
     if args.dry_run:
         log(f"\n===== DRY RUN: {len(sent)} notification(s) would be sent (state not saved) =====")
         _print_notifications(sent, args.show_payload)

@@ -23,8 +23,25 @@ class Job:
     workplace: str | None = None  # "remote" / "hybrid" / "onsite" from a platform field; else detected from text
     # Listing came without a full description / exact date / pay: fetch the posting once if it matches.
     needs_detail: bool = False
-    # Platform-specific values the detail fetch needs (paths, ids). Never stored in state.
+    # Platform-specific values the detail fetch needs (paths, ids). JSON-safe: stored in state while a
+    # failed detail fetch waits for its retry.
     extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        d = {k: v for k, v in self.__dict__.items() if v not in (None, "", {}, False) and k != "salary"}
+        if self.salary:
+            s = self.salary
+            d["salary"] = [s.lo, s.hi, s.currency, s.unit]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Job":
+        d = dict(d)
+        sal = d.pop("salary", None)
+        job = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        if sal:
+            job.salary = Salary(float(sal[0]), float(sal[1]), sal[2], sal[3])
+        return job
 
 
 @dataclass

@@ -221,6 +221,130 @@ class RunnerTest(unittest.TestCase):
         r, sent, n = self.run_once()
         self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
 
+    def reload_state(self):
+        """Round-trip the state through its JSON file, as between two workflow runs."""
+        with tempfile.TemporaryDirectory() as d:
+            self.state.save(os.path.join(d, "state.json"))
+            self.state = State.load(os.path.join(d, "state.json"))
+
+    def test_failed_send_survives_an_unchanged_listing(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        self.run_once(Sink(fail_titles={"Data Engineer"}))
+        self.assertIn("fake/capone#2", self.state.outbox)
+        self.assertIn("2", self.state.seen["fake/capone"])  # stays seen: the outbox owns the retry
+        self.reload_state()
+        self.fetcher.listings["capone"] = Listing([], unchanged=True)  # HTTP 304 on the next run
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
+        self.assertEqual(n.sent[0].posted, "Nov 30, 2026 10:00 AM ET · 6 hours ago")  # re-rendered, not stale
+        self.assertEqual(self.state.outbox, {})
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "notified")
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T22:00:00Z"))
+        self.assertEqual(n.sent, [])
+
+    def test_queued_message_blocks_a_duplicate_repost(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        self.run_once(Sink(fail_titles={"Data Engineer"}))
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "Data Engineer")]  # reposted
+        r, sent, n = self.run_once()
+        self.assertEqual([x.url for x in n.sent], ["https://example.com/jobs/2"])
+        self.assertEqual(r.report.skipped_dup, 1)
+
+    def test_send_retries_stop(self):
+        self.seed()
+        self.cfg["send_retries"] = 2
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        down = Sink(fail_titles={"Data Engineer"})
+        self.run_once(down)
+        self.assertEqual(self.state.outbox["fake/capone#2"]["attempts"], 1)
+        self.run_once(down)
+        self.assertEqual(self.state.outbox, {})
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "send_failed")
+
+    def test_message_discord_rejects_is_not_retried(self):
+        class Rejecting(Sink):
+            def send(self, n):
+                raise NotifyError("Discord answered HTTP 400", permanent=True)
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        self.run_once(Rejecting())
+        self.assertEqual(self.state.outbox, {})
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "send_failed")
+
+    def test_queued_message_dropped_when_too_old(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        self.run_once(Sink(fail_titles={"Data Engineer"}))
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-16T20:00:00Z"))
+        self.assertEqual(n.sent, [])
+        self.assertEqual(self.state.outbox, {})
+
+    def test_discord_down_queues_the_rest_untried(self):
+        class Down(Sink):
+            calls = 0
+            def send(self, n):
+                Down.calls += 1
+                raise NotifyError("HTTP 503")
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1)] + [job(i, t) for i, t in
+                                                      enumerate(["Data Engineer", "SRE", "Network Engineer", "SOC Analyst", "QA Engineer"], 2)]
+        self.run_once(Down())
+        self.assertEqual(Down.calls, 3)
+        self.assertEqual(len(self.state.outbox), 5)
+        self.assertEqual(sorted(e["attempts"] for e in self.state.outbox.values()), [0, 0, 1, 1, 1])
+        r, sent, n = self.run_once()
+        self.assertEqual(len(n.sent), 5)
+
+    def failing_detail(self, error):
+        def detail(board, j):
+            self.fetcher.detail_calls.append(j.id)
+            raise error
+        return detail
+
+    def test_failed_detail_is_retried_not_filtered(self):
+        profiles = [{"name": "pay", "min_salary": "100k", "unknown_salary": "exclude"}]
+        self.seed(capone=[job(1, needs_detail=True)])
+        working = self.fetcher.detail
+        self.fetcher.detail = self.failing_detail(FetchError("ReadTimeout"))
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True, description_html=None)]
+        r, sent, n = self.run_once(profiles=profiles)
+        self.assertEqual(n.sent, [])
+        self.assertEqual(r.report.detail_queued, 1)
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "detail_retry")
+        self.reload_state()
+        self.fetcher.detail = working
+        self.fetcher.listings["capone"] = Listing([], unchanged=True)
+        r, sent, n = self.run_once(profiles=profiles, now=dates.to_datetime("2026-11-30T21:00:00Z"))
+        self.assertEqual([(x.title, x.salary) for x in n.sent], [("Software Engineer", "$120k–$150k/yr")])
+        self.assertEqual(self.state.pending, {})
+
+    def test_detail_gives_up_after_retries_and_uses_listing(self):
+        self.seed(capone=[job(1, needs_detail=True)])
+        self.fetcher.detail = self.failing_detail(FetchError("HTTP 503"))
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True)]
+        for _ in range(2):
+            r, sent, n = self.run_once()
+            self.assertEqual(n.sent, [])
+        r, sent, n = self.run_once()  # third failure: alert from the listing data
+        self.assertEqual([x.title for x in n.sent], ["Software Engineer"])
+        self.assertEqual(self.fetcher.detail_calls, ["2", "2", "2"])
+        self.assertEqual(self.state.pending, {})
+
+    def test_running_out_of_time_does_not_use_a_detail_attempt(self):
+        from jobnoti.http import BudgetExhausted
+        self.seed(capone=[job(1, needs_detail=True)])
+        working = self.fetcher.detail
+        self.fetcher.detail = self.failing_detail(BudgetExhausted("run time budget used up"))
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True)]
+        for _ in range(4):
+            self.run_once()
+        self.assertEqual(self.state.pending["fake/capone#2"]["attempts"], 0)
+        self.fetcher.detail = working
+        r, sent, n = self.run_once()
+        self.assertEqual([x.salary for x in n.sent], ["$120k–$150k/yr"])
+
     def test_preview_without_state(self):
         self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],
                                  "acme": [job(9, "Accountant")]}

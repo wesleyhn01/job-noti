@@ -6,13 +6,19 @@
   "seen":   {"greenhouse/discord": {"<job id>": "<last seen date>"}},   # every listed id, for new-posting detection
   "jobs":   {"greenhouse/discord#<job id>": {first_seen, posted_at, title, company, location, url, category, status, notified_at}},
   "recent": {"<company|title|location>": "<notified at>"},              # 7-day duplicate window
-  "cache":  {"workday-sites:<host>": {sites, at}, "eightfold-domain:<board>": {domain, at}}
+  "cache":  {"workday-sites:<host>": {sites, at}, "eightfold-domain:<board>": {domain, at}},
+  "outbox": {"<job key>": {note, posted, members: [{key, dkey}], attempts, queued_at}},  # sends to retry
+  "pending": {"<job key>": {board, job, attempts, queued_at}}   # detail fetches to retry
 }
 
 `jobs` holds only title-matching postings found after a board was seeded. `first_seen` is written once.
 Ids that stop appearing are kept for `seen_retention_days` (default 30) so a posting that blinks out
 for a run (API glitch) is not announced again when it comes back; errors and suspicious empty
 listings never touch `seen`.
+
+`outbox` and `pending` keep work that failed for a passing reason, independently of the board's
+listing (an unchanged listing, HTTP 304, would otherwise never bring it back): a Discord message
+that could not be sent, and a matching posting whose detail page could not be fetched.
 """
 from __future__ import annotations
 
@@ -44,6 +50,8 @@ class State:
         self.jobs: dict = data.get("jobs", {})
         self.recent: dict = data.get("recent", {})
         self.cache: dict = data.get("cache", {})  # fetcher discovery results (Workday sites, Eightfold domains)
+        self.outbox: dict = data.get("outbox", {})  # notifications whose send failed, retried first next run
+        self.pending: dict = data.get("pending", {})  # candidates whose detail fetch failed, retried next run
 
     # -- io --------------------------------------------------------------------------------------
     @classmethod
@@ -56,7 +64,8 @@ class State:
 
     def to_dict(self) -> dict:
         return {"version": VERSION, "updated_at": dates.iso(dates.utcnow()), "boards": self.boards,
-                "seen": self.seen, "jobs": self.jobs, "recent": self.recent, "cache": self.cache}
+                "seen": self.seen, "jobs": self.jobs, "recent": self.recent, "cache": self.cache,
+                "outbox": self.outbox, "pending": self.pending}
 
     def save(self, path: str) -> None:
         d = os.path.dirname(os.path.abspath(path))
@@ -152,7 +161,14 @@ class State:
     def mark_notified(self, dkey: str, now) -> None:
         self.recent[dkey] = dates.iso(now)
 
-    def prune(self, now, jobs_days: int = 60, dedupe_days: int = 7) -> None:
+    def outbox_dkeys(self) -> set[str]:
+        return {m["dkey"] for e in self.outbox.values() for m in e.get("members", [])}
+
+    def prune(self, now, jobs_days: int = 60, dedupe_days: int = 7, queue_days: int | None = None) -> None:
+        if queue_days is not None:  # queued work this old would be dropped as too old anyway
+            for q in (self.outbox, self.pending):
+                for k in [k for k, v in q.items() if (dates.age_days(v.get("queued_at"), now) or 0) > queue_days]:
+                    del q[k]
         for k in [k for k, v in self.recent.items() if (dates.age_days(v, now) or 0) > dedupe_days]:
             del self.recent[k]
         for k in [k for k, v in self.jobs.items() if (dates.age_days(v.get("first_seen"), now) or 0) > jobs_days]:
