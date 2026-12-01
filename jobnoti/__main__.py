@@ -3,8 +3,10 @@
   python -m jobnoti validate          check config.yaml, profiles.yaml, companies.yaml; describe each profile
   python -m jobnoti preview           show what your profiles would match right now (no state, nothing sent)
   python -m jobnoti test-webhook      send one sample alert to DISCORD_WEBHOOK_URL
-  python -m jobnoti run               fetch due boards, send new matches, save state
+  python -m jobnoti run               fetch due boards, send new matches (Discord, or rows of the jobs sheet), save state
   python -m jobnoti run --dry-run     same, but print instead of sending and do not save state
+  python -m jobnoti setup-sheet       create the jobs sheet's tabs and headers (delivery: sheet)
+  python -m jobnoti notify-ratings    ping each person on Discord with their jobs rated at or above the threshold
   python -m jobnoti check             test every board, report dead/empty/failing ones
   python -m jobnoti gen-companies     rebuild companies.yaml from data/companies_master.csv
 """
@@ -24,6 +26,8 @@ from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
 from .notify import DiscordWebhook, Notification, NotifyError, payload
 from .profiles import ConfigError
+from .ratings import notify_ratings
+from .sheets import TABS, SheetClient, SheetSink
 from .runner import Runner, make_http
 from .state import State
 
@@ -56,7 +60,7 @@ def _webhook(cfg: dict | None = None) -> DiscordWebhook:
     return DiscordWebhook(url, buttons=bool((cfg or {}).get("apply_button", True)))
 
 
-def _health_webhook(main: DiscordWebhook) -> DiscordWebhook:
+def _health_webhook(main: DiscordWebhook | None) -> DiscordWebhook | None:
     """DISCORD_HEALTH_WEBHOOK_URL (e.g. a status channel) when set and valid, else the alerts webhook."""
     url = os.environ.get("DISCORD_HEALTH_WEBHOOK_URL", "").strip()
     if url:
@@ -65,6 +69,21 @@ def _health_webhook(main: DiscordWebhook) -> DiscordWebhook:
         except NotifyError as e:
             log(f"DISCORD_HEALTH_WEBHOOK_URL ignored: {e}")
     return main
+
+
+def _notifier(cfg: dict):
+    """Where `run` delivers new matches: Discord cards, or rows of the jobs sheet. Returns (notifier,
+    webhook for the health alert or None)."""
+    if cfg["delivery"] == "sheet":
+        sink = SheetSink(SheetClient.from_env(os.environ), max_batch=cfg["sheet_rows_per_append"], log=log)
+        try:
+            hook = _webhook(cfg)
+        except NotifyError as e:
+            log(f"Health alert off: {e}")
+            hook = None
+        return sink, hook
+    hook = _webhook(cfg)
+    return hook, hook
 
 
 def _print_notifications(sent, show_payload: bool) -> None:
@@ -86,7 +105,8 @@ def _summary(r, cfg, preview: bool) -> None:
     log("")
     log(f"Boards: {r.boards_ok} read, {r.boards_unchanged} unchanged since last run, {r.boards_seeded} seeded (first run, silent), "
         f"{r.boards_not_due} not due on their schedule, {len(r.boards_deferred)} deferred to next run (out of time), "
-        f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious")
+        f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious"
+        + (f", {r.boards_platform_skipped} skipped (platform blocking the runner)" if r.boards_platform_skipped else ""))
     log(f"Postings: {r.new_postings} new, {r.details_fetched} detail pages fetched, {r.notified} {'previewed' if preview else 'sent'}, "
         f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures, "
         f"{r.detail_queued} detail pages to retry" + (f", {r.posting_errors} postings skipped on errors" if r.posting_errors else ""))
@@ -102,6 +122,7 @@ def cmd_validate(args) -> int:
     cfg, boards = _load(args)
     log(f"config.yaml: {len(cfg['categories'])} categories ({', '.join(cfg['categories'])}), {len(cfg['skills'])} skills")
     log(f"companies.yaml: {len(boards)} boards")
+    log(f"Delivery: {cfg['delivery']}" + (" (rows of the jobs sheet; notify-ratings pings on Discord)" if cfg["delivery"] == "sheet" else ""))
     log(f"profiles.yaml: {len(cfg['profiles'])} profile(s), all posting to the same webhook:")
     for p in cfg["profiles"]:
         log("  - " + p.describe(list(cfg["categories"])))
@@ -123,10 +144,10 @@ def cmd_preview(args) -> int:
 
 def cmd_run(args) -> int:
     cfg, boards = _load(args)
-    notifier = None
+    notifier = hook = None
     if not args.dry_run:
         try:
-            notifier = _webhook(cfg)
+            notifier, hook = _notifier(cfg)
         except NotifyError as e:
             log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
             return 2
@@ -135,8 +156,9 @@ def cmd_run(args) -> int:
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
     if state.outbox or state.pending:
         log(f"Queued for the next run: {len(state.outbox)} message(s) to resend, {len(state.pending)} detail page(s) to retry")
-    if not args.dry_run:
-        health.maybe_send(state, boards, runner.now, cfg, _health_webhook(notifier), log=log)
+    health_hook = None if args.dry_run else _health_webhook(hook)
+    if health_hook:
+        health.maybe_send(state, boards, runner.now, cfg, health_hook, log=log)
     if args.dry_run:
         log(f"\n===== DRY RUN: {len(sent)} notification(s) would be sent (state not saved) =====")
         _print_notifications(sent, args.show_payload)
@@ -170,6 +192,33 @@ def cmd_test_webhook(args) -> int:
         return 2
     log("Sent a test alert.")
     return 0
+
+
+def cmd_setup_sheet(args) -> int:
+    load_config(args.config, args.profiles)
+    try:
+        client = SheetClient.from_env(os.environ)
+        done = client.ensure_tabs(TABS, log=log)
+    except NotifyError as e:
+        log(str(e))
+        return 2
+    log("; ".join(done) if done else "The sheet already has every tab and header.")
+    log("Next: fill the Resumes tab (name, discord_user_id, resume_url, active = TRUE).")
+    return 0
+
+
+def cmd_notify_ratings(args) -> int:
+    cfg = load_config(args.config, args.profiles)
+    try:
+        client = SheetClient.from_env(os.environ)
+        hook = _webhook(cfg)
+        stats = notify_ratings(client, hook, cfg, log=log)
+    except NotifyError as e:
+        log(str(e))
+        return 2
+    log(f"Pinged {stats['people']} person(s): {stats['jobs']} job(s) in {stats['messages']} message(s)"
+        + (f", {stats['failed']} failure(s) (retried next run)" if stats["failed"] else ""))
+    return 1 if stats["failed"] else 0
 
 
 def cmd_check(args) -> int:
@@ -221,6 +270,11 @@ def main(argv=None) -> int:
     r.add_argument("--only", help=only_help)
     r.add_argument("--show-payload", action="store_true", help="dry-run: also print the Discord JSON payload")
     r.set_defaults(func=cmd_run)
+
+    sub.add_parser("setup-sheet", help="create the jobs sheet's tabs and header rows (needs GOOGLE_SERVICE_ACCOUNT_JSON, "
+                   "JOB_SHEET_ID)").set_defaults(func=cmd_setup_sheet)
+    sub.add_parser("notify-ratings", help="ping each person on Discord with their newly rated matching jobs"
+                   ).set_defaults(func=cmd_notify_ratings)
 
     c = sub.add_parser("check", help="test every board and report dead or empty ones")
     c.add_argument("--only", help=only_help)

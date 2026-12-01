@@ -43,7 +43,8 @@ class HealthTest(unittest.TestCase):
             self.state.record_error(b.key, "blocked", f"Cloudflare challenge (HTTP 403) for https://{b.board}/wday/cxs/x", NOW)
         self.state.record_ok(boards[3].key, 5, NOW)
         lines = health.problems(self.state, boards, NOW, CFG)
-        self.assertEqual(lines, ["**workday**: 3 of 4 boards failed this run (most: Cloudflare challenge (HTTP 403))"])
+        self.assertEqual(lines, ["**workday**: 3 of 4 boards failed this run (most: Cloudflare challenge (HTTP 403))"
+                                 " — the runner's address is blocked; a self-hosted runner fixes it (README, Running it for free)"])
 
     def test_boards_failing_for_days(self):
         boards = [Board("Acme", "greenhouse", "acme"), Board("Beta", "greenhouse", "beta")]

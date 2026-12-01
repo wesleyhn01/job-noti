@@ -36,6 +36,7 @@ DEFAULTS = {
     "schedules": {},
     "workers": 16,
     "platform_workers": {"workday": 2, "eightfold": 1, "workable": 1},
+    "blocked_platform_limit": 5,
     "per_host_concurrency": 4,
     "host_groups": {"myworkdayjobs.com": 2, "eightfold.ai": 1, "workable.com": 1},
     "pacing": {"myworkdayjobs.com": 0.5, "eightfold.ai": 1.5, "workable.com": 3.0},
@@ -52,6 +53,10 @@ DEFAULTS = {
     "workday_known_stop_pages": 1,
     "workday_deep_reads_per_run": 100,
     "eightfold_domains": {},
+    "delivery": "discord",
+    "sheet_rows_per_append": 100,
+    "description_max_chars": 45000,
+    "ping_threshold": 70,
 }
 
 
@@ -107,6 +112,8 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
             raise ConfigError(f"config.yaml: schedule '{name}' needs times like [\"13:00\", \"20:00\"]") from None
     if cfg["alert_layout"] not in ("fields", "lines"):
         raise ConfigError(f"config.yaml: alert_layout must be fields or lines, got {cfg['alert_layout']!r}")
+    if cfg["delivery"] not in ("discord", "sheet"):
+        raise ConfigError(f"config.yaml: delivery must be discord or sheet, got {cfg['delivery']!r}")
     if cfg["color_by"] not in ("salary", "category"):
         raise ConfigError(f"config.yaml: color_by must be salary or category, got {cfg['color_by']!r}")
     steps = []

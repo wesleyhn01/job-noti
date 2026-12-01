@@ -19,7 +19,8 @@ from jobnoti.runner import Runner
 from jobnoti.state import State
 
 NOW = dates.to_datetime("2026-11-30T20:00:00Z")
-BASE = load_config("config.yaml", None)  # one default profile: every category
+# One default profile (every category), and every board read on every run whatever config.yaml schedules.
+BASE = {**load_config("config.yaml", None), "schedules": {}}
 DESC = "<h3>About the role</h3><p>You will build payment APIs for the card platform in Python on AWS.</p><h3>Requirements</h3><ul><li>3+ years of experience</li></ul>"
 
 
@@ -153,6 +154,32 @@ class RunnerTest(unittest.TestCase):
         self.fetcher.listings["capone"] = Listing([job(1), job(4, "SRE")], still_listed=["2"])
         self.run_once(now=dates.to_datetime("2027-01-05T20:00:00Z"))  # 36 days after 3 was last listed
         self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2", "4"})
+
+    def test_platform_blocking_the_runner_is_skipped_after_five(self):
+        from jobnoti.http import Blocked
+
+        class Blocking(FakeFetcher):
+            name = "wd"
+            calls = 0
+            def list_jobs(self, board, cutoff_days=None, known=None):
+                Blocking.calls += 1
+                raise Blocked("Cloudflare challenge (HTTP 403)")
+        wd = Blocking()
+        self.boards = [Board(f"Co {i}", "wd", f"t{i}") for i in range(12)] + self.boards
+        self.cfg.update(platform_workers={"wd": 1})  # one at a time, as Workday's own lane would
+        self.seed()  # seeds the two fake boards; the wd boards fail
+        r = Runner(dict(self.cfg), self.boards, self.state, http=Http(), log=lambda m: None, now=NOW)
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer")]
+        r.fetchers = {"fake": self.fetcher, "wd": wd}
+        Blocking.calls = 0
+        sink = Sink()
+        r.run(notifier=sink)
+        self.assertEqual(Blocking.calls, 5)  # then the other 7 are skipped without a request
+        self.assertEqual(r.report.boards_platform_skipped, 7)
+        self.assertEqual([n.title for n in sink.sent], ["Data Engineer"])  # other platforms carry on
+        skipped = [b for b in self.boards if b.ats == "wd" and self.state.boards[b.key]["status"] != "blocked"]
+        self.assertEqual(len(skipped), 7)  # nothing recorded for them: still due next run
+        self.assertTrue(all(self.state.last_read(b.key) is None for b in skipped))
 
     def test_gone_boards_back_off(self):
         self.fetcher.listings = {"capone": BoardGone("HTTP 404"), "acme": [job(9)]}

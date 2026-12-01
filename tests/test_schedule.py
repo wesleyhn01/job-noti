@@ -1,5 +1,6 @@
 """Twice-daily schedules, request pacing, out-of-time deferral, and discovery caches."""
 import unittest
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from jobnoti import dates
@@ -75,6 +76,37 @@ class DueTest(unittest.TestCase):
         self.assertEqual(self.s.schedule_of(b), "every_run")
         b = Board("Acme", "greenhouse", "acme", schedule="twice_daily")
         self.assertEqual(self.s.schedule_of(b), "twice_daily")
+
+
+class WildcardTest(unittest.TestCase):
+    def test_star_covers_every_platform_not_listed_elsewhere(self):
+        cfg = {**CFG, "schedules": {"twice_daily": {"times": ["13:00", "20:00"], "platforms": ["*"], "quick_check": ["*"]},
+                                    "hourly": {"times": ["00:00"], "platforms": ["lever"]}}}
+        s = Scheduler(cfg)
+        for ats in ("greenhouse", "workday", "ashby"):
+            self.assertEqual(s.schedule_of(Board("x", ats, "y")), "twice_daily")
+            self.assertTrue(s.wants_quick_check(Board("x", ats, "y")))
+        self.assertEqual(s.schedule_of(Board("x", "lever", "y")), "hourly")
+        self.assertEqual(s.schedule_of(Board("x", "ashby", "y", schedule="every_run")), "every_run")
+
+    def test_shipped_config_and_workflow_cron_read_twice_a_day_all_year(self):
+        """The workflow fires at both UTC hours of each ET time; exactly one of each pair reads, in EST and EDT."""
+        import yaml
+        with open(".github/workflows/job-alerts.yml", encoding="utf-8") as f:
+            crons = [c["cron"] for c in yaml.safe_load(f)[True]["schedule"]]
+        minute, hours = crons[0].split()[:2]
+        s = Scheduler(load_config("config.yaml", None))
+        self.assertEqual(s.quick, {"twice_daily": set()})
+        for b in (Board("x", "greenhouse", "y"), Board("x", "workday", "y")):
+            for day, offset in (("2026-12-01", 5), ("2026-07-01", 4)):
+                last, read_at = f"{day}T03:00:00Z", []  # read the previous evening
+                runs = sorted(T(f"{day}T{int(h):02d}:{minute}:00Z") + (timedelta(days=1) if int(h) < 12 else timedelta())
+                              for h in hours.split(","))
+                for now in runs:
+                    if s.is_due(b, last, now):
+                        last = dates.iso(now)
+                        read_at.append(now.astimezone(ET).strftime("%H:%M"))
+                self.assertEqual(read_at, ["13:17", "20:17"], f"{b.ats} UTC-{offset}")
 
 
 class ScriptedFetcher(Fetcher):
