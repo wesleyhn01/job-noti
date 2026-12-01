@@ -40,13 +40,18 @@ class Lever(Fetcher):
         # Lever lists postings in no particular order, so every page carries its own ETag: an unchanged
         # page (HTTP 304) holds only postings already seen and is skipped.
         posts: list[dict] = []
-        changed, every_page_read = False, True
+        still: list[str] = []  # ids on unchanged pages (remembered with each page's ETag)
+        changed, every_page_known = False, True
         for page in range(MAX_PAGES):
             url = f"https://api.lever.co/v0/postings/{quote(board, safe='')}?mode=json&skip={page * PAGE}&limit={PAGE}"
             part = f"p{page}"
             data = self.get_json_cached(url, board, part)
             if data is UNCHANGED:
-                every_page_read = False
+                ids = self.cached_ids(board, part)
+                if ids is None:  # ETag saved by an older version, without the page's ids
+                    every_page_known = False
+                else:
+                    still.extend(ids)
                 if (self.cached_count(board, part) or 0) < PAGE:
                     break
                 continue
@@ -58,7 +63,7 @@ class Lever(Fetcher):
                 raise FetchError("lever: unexpected response shape")
             changed = True
             posts.extend(data)
-            self.remember_etag(board, part, count=len(data))
+            self.remember_etag(board, part, count=len(data), ids=[str(p["id"]) for p in data if p.get("id")])
             if len(data) < PAGE:
                 break
         if not changed:
@@ -79,4 +84,6 @@ class Lever(Fetcher):
                     workplace=normalize_workplace(p.get("workplaceType")),
                 )
             )
-        return Listing(jobs, complete=every_page_read)
+        # Complete when every page was read or is unchanged with its ids known: ids missing from it have
+        # really left the board, so `seen` can forget them in time (it grew without end otherwise).
+        return Listing(jobs, complete=every_page_known, still_listed=[i for i in still if i not in {j.id for j in jobs}])

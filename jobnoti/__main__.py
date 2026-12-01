@@ -11,11 +11,14 @@
 from __future__ import annotations
 
 import argparse
+from zoneinfo import ZoneInfo
 import fnmatch
 import json
 import os
 import sys
+import time
 
+from . import dates, health
 from .check import check_boards, format_report
 from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
@@ -46,11 +49,22 @@ def _load(args, profiles_filter: str | None = None):
     return cfg, _select(load_companies(args.companies), getattr(args, "only", None))
 
 
-def _webhook() -> DiscordWebhook:
+def _webhook(cfg: dict | None = None) -> DiscordWebhook:
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
         raise NotifyError("DISCORD_WEBHOOK_URL is not set")
-    return DiscordWebhook(url)
+    return DiscordWebhook(url, buttons=bool((cfg or {}).get("apply_button", True)))
+
+
+def _health_webhook(main: DiscordWebhook) -> DiscordWebhook:
+    """DISCORD_HEALTH_WEBHOOK_URL (e.g. a status channel) when set and valid, else the alerts webhook."""
+    url = os.environ.get("DISCORD_HEALTH_WEBHOOK_URL", "").strip()
+    if url:
+        try:
+            return DiscordWebhook(url)
+        except NotifyError as e:
+            log(f"DISCORD_HEALTH_WEBHOOK_URL ignored: {e}")
+    return main
 
 
 def _print_notifications(sent, show_payload: bool) -> None:
@@ -75,7 +89,7 @@ def _summary(r, cfg, preview: bool) -> None:
         f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious")
     log(f"Postings: {r.new_postings} new, {r.details_fetched} detail pages fetched, {r.notified} {'previewed' if preview else 'sent'}, "
         f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures, "
-        f"{r.detail_queued} detail pages to retry")
+        f"{r.detail_queued} detail pages to retry" + (f", {r.posting_errors} postings skipped on errors" if r.posting_errors else ""))
     for p in cfg["profiles"]:
         rej = ", ".join(f"{k} {v}" for k, v in r.rejected[p.name].most_common()) or "none"
         log(f"  profile '{p.name}': {r.matched[p.name]} matched; filtered out by {rej}")
@@ -112,15 +126,17 @@ def cmd_run(args) -> int:
     notifier = None
     if not args.dry_run:
         try:
-            notifier = _webhook()
+            notifier = _webhook(cfg)
         except NotifyError as e:
             log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
             return 2
     state = State.load(args.state)
-    runner = Runner(cfg, boards, state, log=log)
+    runner = Runner(cfg, boards, state, log=log, checkpoint=None if args.dry_run else (lambda: state.save(args.state)))
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
     if state.outbox or state.pending:
         log(f"Queued for the next run: {len(state.outbox)} message(s) to resend, {len(state.pending)} detail page(s) to retry")
+    if not args.dry_run:
+        health.maybe_send(state, boards, runner.now, cfg, _health_webhook(notifier), log=log)
     if args.dry_run:
         log(f"\n===== DRY RUN: {len(sent)} notification(s) would be sent (state not saved) =====")
         _print_notifications(sent, args.show_payload)
@@ -133,14 +149,22 @@ def cmd_run(args) -> int:
 def cmd_test_webhook(args) -> int:
     cfg = load_config(args.config, args.profiles)
     try:
-        hook = _webhook()
-        hook.send(Notification(
-            title="Test alert from job-noti", url="https://github.com", company="job-noti",
-            summary="If you can read this, the webhook works. Real alerts look like this one.",
-            requirements="3+ yrs · Python, AWS · BS in CS", salary="$120k–$150k/yr",
-            posted="just now", location="McLean, VA", category="Software", sort_key=0, workplace="hybrid",
-            profiles=[p.name for p in cfg["profiles"]], mentions=mentions_for(cfg["profiles"], cfg["mention_user_ids"]),
-        ))
+        hook = _webhook(cfg)
+        now = time.time()
+        sample = dict(company="job-noti", requirements="3+ yrs · Python, AWS · BS in CS", posted="just now",
+                      location="McLean, VA", category="Software", sort_key=now, posted_exact=True, workplace="hybrid",
+                      layout=cfg["alert_layout"], source="Greenhouse",
+                      found=dates.format_short(dates.iso(dates.utcnow()), ZoneInfo(cfg["timezone"]), cfg["timezone_label"]),
+                      profiles=[p.name for p in cfg["profiles"]], mentions=mentions_for(cfg["profiles"], cfg["mention_user_ids"]))
+        colors = {s["min"]: s["color"] for s in cfg["salary_colors"]}
+        hook.send_batch([
+            Notification(title="Test alert from job-noti", url="https://github.com", salary="$160k–$180k/yr",
+                         summary="If you can read this, the webhook works. Real alerts look like this one.",
+                         color=colors.get(150000) if cfg["color_by"] == "salary" else None, **sample),
+            Notification(title="Second test card (alerts found together share one message)", url="https://github.com",
+                         salary=None, summary="No pay listed: a grey card.",
+                         color=0x6B7280 if cfg["color_by"] == "salary" else None, **sample),
+        ])
     except NotifyError as e:
         log(str(e))
         return 2

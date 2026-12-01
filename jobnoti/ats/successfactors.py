@@ -4,8 +4,8 @@ Detail (only for matching postings whose feed item has no pubDate): the job page
 <meta itemprop="datePosted" content="Fri Nov 20 00:00:00 UTC 2026">.
 
 GET https://{host}/sitemap.xml is a Google-Jobs RSS feed with every posting, full description included,
-so a board is one request. Titles arrive as "Role (City, ST, CC, zip)". A plain sitemap or an error
-page instead of the RSS feed means the host is not (or no longer) an RMK jobs site: reported as gone.
+so a board is one request. Titles arrive as "Role (City, ST, CC, zip)". A plain sitemap instead of the
+RSS feed means the host is not an RMK jobs site (gone); anything else (a maintenance page) is an error.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import html
 import re
 
 from .. import dates
-from ..http import BoardGone
+from ..http import BoardGone, FetchError
 from ..models import Fetcher, Job, Listing
 
 
@@ -62,8 +62,11 @@ class SuccessFactors(Fetcher):
         resp = self.http.get(f"https://{board.lower()}/sitemap.xml", headers={"Accept": "application/xml"})
         if resp.status_code in (404, 410):
             raise BoardGone(f"successfactors: sitemap.xml HTTP {resp.status_code}")
-        if "<rss" not in resp.text[:2000]:
-            raise BoardGone("successfactors: /sitemap.xml is not an RMK jobs feed")
+        head = resp.text[:2000]
+        if "<rss" not in head:
+            if "<urlset" in head or "<sitemapindex" in head:  # a real sitemap: the host is not an RMK jobs site
+                raise BoardGone("successfactors: /sitemap.xml is not an RMK jobs feed")
+            raise FetchError("successfactors: /sitemap.xml answered without the jobs feed (maintenance page?)")
         return Listing(parse_rss(resp.text))
 
     def detail(self, board, job):

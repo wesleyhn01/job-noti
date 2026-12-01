@@ -7,6 +7,23 @@
 # Advanced > Developer Mode, then right-click a user > Copy User ID). DISCORD_USER_IDS overrides this.
 mention_user_ids: []
 combine_locations: true   # one message per role: the same company + title in several cities is combined
+alert_layout: fields      # fields: salary, location, workplace, requirements, posted as labelled boxes; lines: one per line
+batch_alerts: true        # alerts found together go out as one message of up to 10 cards (one notification)...
+batch_seconds: 60         # ...collected for at most this long, so a new alert waits at most about a minute
+apply_button: true        # an "Apply · <title>" button per card under the message
+color_by: salary          # card colour: salary (below) or category (Software blue, Cybersecurity red, IT green, Data purple)
+salary_colors:            # yearly USD pay (mid of the range) -> colour; no pay listed (or another currency): grey
+  - {min: 150k, color: '#22C55E'}   # green
+  - {min: 115k, color: '#3B82F6'}   # blue
+  - {min: 0, color: '#F59E0B'}      # amber
+
+# Health alert: at most once per health_alert_hours, and only when something is wrong, one message
+# lists platforms where most boards failed this run (e.g. Workday blocking the runner), boards failing
+# for health_board_days or more, and alerts Discord kept refusing. It pings nobody. It goes to the
+# DISCORD_HEALTH_WEBHOOK_URL secret if set (e.g. a #job-noti-status channel), else to the main webhook.
+health_alert: true
+health_board_days: 3
+health_alert_hours: 24
 
 # --- Display ----------------------------------------------------------------------------------
 timezone: America/New_York
@@ -17,7 +34,8 @@ max_skills: 4
 
 # --- What counts as new -----------------------------------------------------------------------
 max_age_days: 14          # skip postings older than this (by posted date, else first seen)
-dedupe_days: 7            # same company + title + location within this window = one posting (all profiles)
+dedupe_days: 30           # same company + title + location within this window = one posting (all profiles):
+                          # catches reposts (a new id for the same job) that come back after 2-4 weeks
 seen_retention_days: 30   # forget a job id this long after it last appeared in its listing
 # Failed work is queued in the state and retried on the next runs (never lost to an unchanged listing):
 detail_retries: 3         # runs that try a matching posting's detail page before alerting from the listing alone
@@ -25,55 +43,92 @@ send_retries: 24          # runs that try a Discord message that failed (also dr
 
 # --- Title categories -------------------------------------------------------------------------
 # Profiles pick categories by name (profiles.yaml `categories`). A title is in a category when any of
-# its patterns matches (case-insensitive regex, anywhere in the title) and no title_exclude pattern
-# matches. A title can be in several categories ("Security Software Engineer"). Add your own
-# categories here (e.g. "Data") and use them in profiles.
+# its patterns matches (case-insensitive regex, anywhere in the title), none of the category's own
+# excludes (patterns starting with "!") matches, and no title_exclude pattern matches. A title can be in
+# several categories ("Security Software Engineer"). Add your own categories here and use them in
+# profiles. tests/fixtures/titles_labelled.tsv holds ~280 hand-labelled real titles that
+# `python -m unittest discover -s tests` checks these patterns against: add a line there when you
+# change them.
+#
+# Not matched on purpose (software at one company, hardware at the next): a bare "Systems Engineer",
+# "Staff Engineer", "Test Engineer", "Quality Engineer", "Automation Engineer", "Reliability Engineer".
 categories:
   Software:
     - '\bsoftware\b.{0,40}\b(engineer|engineering|developer|development|architect|dev)\b'
-    - '\b(application|applications|web|game|graphics)\s+(engineer|developer)\b'
+    - '\b(application|applications|web|game|graphics|search|backend|frontend)\s+(engineer|developer)\b'
     - '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b'
     - '\b(mobile|ios|android|flutter|react native)\s+(engineer|developer)\b'
     - '\b(site reliability|sre)\b'
     - '\bdev ?ops\b'
-    - '\b(platform|cloud|infrastructure|infra|systems software|distributed systems|reliability|build|release|production)\s+(engineer|developer|architect)\b'
+    - '\b(platform|cloud|infrastructure|infra|systems software|distributed systems|release|production)\s+(engineer|developer|architect)\b'
+    - '\bbuild (and|&) release\b|\b(infrastructure|configuration|policy) as code\b'
     - '\b(data|ml|machine learning|ai|mlops|analytics|big data|etl|search|ranking|inference|llm)\s+(engineer|developer|architect)\b'
     - '\bdata engineering\b'
     - '\b(embedded|firmware)\b'
-    - '\b(device|kernel) drivers?\b'
-    - '\b(qa|quality assurance|quality engineer|test automation|automation test|sdet|software test|test engineer|automation engineer)\b'
-    - '\b(java|python|\.net|c\+\+|c#|golang|go|ruby|rust|scala|kotlin|react|angular|node(\.js)?|salesforce|servicenow)\s+(engineer|developer|programmer)\b'
+    - '\b(device|kernel) drivers?\b|\bdriver (software|development)\b'
+    - '\b(qa|quality assurance|test automation|automation test(ing)?|sdet|software (test|quality|qa)|software development engineer in test)\b'
+    - '(?<!business )(?<!estate )(?<!land )(?<!property )(?<!product )(?<!bi )\bdevelopers?\b(?!\s*(foundations|experience|relations|advocate|advocacy|marketing|outreach|gtm|programs?|ecosystem|community|success|evangelist|connections))'
+    - '\b(java|python|\.net|c\+\+|c#|golang|go|ruby|rust|scala|kotlin|react|angular|node(\.js)?|salesforce|servicenow|pega|sap)\s+(engineer|developer|programmer)\b'
     - '\b(programmer|coder)\b'
-    - '\bmember of (the )?technical staff\b'
+    - '\b(infrastructure|database|production|platform|service|systems|inference|ml|ai|cloud|compute) reliability\b'
+    - '\b(cloud|infrastructure|devops|platform|release|deployment) automation engineer'
+    - '\b(swe|sde)\b'
+    - '\bmember of (the )?(technical staff|engineering)\b'
+    - '\bengineering managers?\b|\bmanager,? (software )?engineering\b'
+    - '\b(ai |ml |machine learning )?research engineer'
+    - '\bforward[- ]deployed\b'
+    - '\b(solutions?|enterprise|technical|software|integration|application|salesforce|servicenow|ai|ml)\s+architect'
+    - '\bendpoint client\b'
+    # ...but not a title about hardware or manufacturing that names no software role at all
+    - '!^(?!.*\b(software|developer|programmer|data(?! cent)|ml|ai|full[- ]?stack|back[- ]?end|front[- ]?end|devops|cloud|web|firmware|embedded|site reliability|sre|platform|infrastructure|application)\b).*\b(manufacturing|mechanical|electrical|electro[- ]?mechanical|structural|civil|propulsion|thermal|avionics|rf|antenna|optical|chemical|process|packaging|materials|hardware|spacecraft|satellites?|launch|radar|tire|flight|electronics|equipment|factory|bms|value|legal|solutions engineering)\b'
   Cybersecurity:
     - '\b(cyber|cybersecurity|infosec|information security|information assurance)\b'
-    - '\bsecurity\b.{0,30}\b(engineer|analyst|architect|specialist|consultant|researcher|administrator|operations|lead|manager|developer|scientist)\b'
+    - '\bsecurity\b.{0,45}\b(engineer|engineering|analyst|architect|specialist|consultant|researcher|administrator|operations|lead|manager|developer|scientist|reviewer|assessor|auditor)\b'
     - '\b(soc|security operations)\b(?!\s?[12]\b)'
     - '\bdev ?sec ?ops\b'
     - '\b(appsec|application security|product security|cloud security|network security|offensive security|security engineering)\b'
     - '\b(pen(etration)?[ -]?test(er|ing)?|red team|blue team|purple team|ethical hack)'
-    - '\b(threat|vulnerability|incident response|incident responder|detection engineer|malware|dfir|digital forensics)\b'
+    - '\b(threat|vulnerability|incident response|incident responder|detection engineer|malware|dfir|digital forensics|forensics examiner)\b'
     - '\b(iam|identity (and|&) access|identity access|privileged access|identity engineer)\b'
     - '\b(grc|governance,? risk|risk (and|&) compliance|it risk|it audit|cyber risk|fedramp|cmmc|rmf)\b'
-    - '\b(isso|issm|issa|isse|information systems security|ciso)\b'
+    - '\b(isso|issm|issa|isse|information systems security|ciso|control assessor)\b'
   IT:
     - '(?-i:\bIT\b)'
     - '\binformation technology\b'
     - '\b(help ?desk|service ?desk|desktop support|end[- ]user support|technical support|tech support|deskside|field technician|computer technician)\b'
+    - '\bsupport engineer(ing)?\b'
     - '\b(sys ?admin|system administrator|systems administrator|systems administration|linux administrator|windows administrator|unix administrator)\b'
     - '\bnetwork\s+(engineer|admin|administrator|technician|analyst|architect|operations|specialist)\b'
+    - '\b(network|data cent(er|re)|server|desktop|computer)\b.{0,25}\btechnicians?\b'
     - '\b(noc|network operations)\b'
     - '\b(dba|database (administrator|admin|engineer|developer))\b'
     - '\b(m365|o365|office 365|microsoft 365|active directory|intune|sccm|mecm|azure ad|entra|jamf|vmware|citrix)\b'
+    - '\b(windows|linux|unix|server|storage|microsoft|azure|aws|it) systems? engineer\b'
+    - '\bbusiness (technology|systems) (engineer|analyst)\b'
+    - '\bendpoint (engineer|administrator|analyst)\b'
+    - '!\bfacilit(y|ies)\b'
+  # Opt-in: profiles that list their categories only get it when they name it.
+  Data:
+    - '\b(data|research|applied|ml|machine learning|ai|decision|product) scientists?\b|\bdata science\b'
+    - '\bdata (analyst|analytics)\b|\banalyst\b.{0,10}\bdata\b|\banalytics engineer'
+    - '\b(business intelligence|bi) (analyst|developer|engineer)\b'
+    - '\bstatisticians?\b'
+    # ...but not lab science
+    - '!\b(biolog\w*|chemi\w*|clinical|pharma\w*|drug|assay|cell|protein|formulation|toxicolog\w*|materials|physics|lab|process engineering)\b'
 
 title_exclude:
-  - '(?<!information )(?<!cyber )\bsecurity (guard|officer)\b'
+  - '(?<!information )(?<!systems )(?<!cyber )\bsecurity (guard|officer)\b'
+  - '\b(physical|industrial|facility|corporate|personnel) security\b'
   - '\bsales\b'
+  - '\baccount (executive|exec|manager|director)\b'
+  - '\b(product|program|partner|partnerships|channel|alliances?|territory) managers?\b'
+  - '\bmarketing (manager|lead|director|specialist|associate|coordinator|executive|engineer|analyst|partner)s?\b'
+  - '\bbusiness development\b'
   - '\b(recruiter|recruiting|recruitment|talent acquisition)\b'
   - '\bforensic accountant\b'
   - '\b(mechanical|electrical) engineer'
   - '\bnurs(e|es|ing)\b'
-  - '(?<!device )(?<!kernel )(?<!software )\bdrivers?\b'
+  - '(?<!device )(?<!kernel )\bdrivers?\b(?!\s+(software|development|developer|engineer))'
 
 # --- Requirements line: skills ----------------------------------------------------------------
 # Plain names match case-insensitively as whole words. Use {name, pattern, case_sensitive} for
@@ -157,9 +212,18 @@ schedules:
   twice_daily:
     times: ["13:00", "20:00"]
     platforms: [workday, eightfold, workable]
+    # Between those times, every run reads just the first page (20 newest postings) of each site of
+    # these platforms: about 1 request per Workday board per hour, so new postings are announced within
+    # about an hour instead of up to 17. A blocked check stops the rest for that run; it never counts as
+    # the scheduled read and never marks a board. Remove a platform to turn its checks off.
+    quick_check: [workday]
 
 # --- Fetching ---------------------------------------------------------------------------------
-workers: 16                 # boards fetched in parallel
+workers: 16                 # boards fetched in parallel (shared by every platform not listed below)
+platform_workers:           # platforms with a lane of their own (they rate-limit hard): boards of a lane
+  workday: 2                # are read this many at a time, and never hold up the other platforms
+  eightfold: 1
+  workable: 1
 per_host_concurrency: 4     # max requests in flight per host
 host_groups:                # hosts that share one rate limit: max in flight across the whole group
   myworkdayjobs.com: 2
@@ -171,12 +235,21 @@ pacing:                     # minimum seconds between requests to a group (stay 
   workable.com: 3
 request_timeout: 30
 run_budget_minutes: 45      # stop starting new requests after this (GitHub job timeout is 55)
-gone_after_runs: 3          # a board answering 404 this many runs in a row is retried only weekly
-gone_recheck_days: 7
+checkpoint_seconds: 60      # save the state this often during a run (and ~10 s after alerts go out)
+gone_after_runs: 3          # a board answering 404 this many runs in a row...
+gone_after_hours: 72        # ...and for at least this long (a 3-hour outage is not a closed board)...
+gone_recheck_days: 1        # ...is then read only once this many days
 # Workday lists postings newest-first, but not strictly (a sample of Cisco's listing had 7 out-of-order
 # steps in 440 postings). N > 0 = stop paging a site after N consecutive pages (20 postings each) whose
 # postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per poll for the
 # 430 Workday boards, about 80 minutes at the 0.5 s pacing above (spread over two hourly runs).
 workday_early_stop_pages: 3
+# On later reads, stop paging a site at the first page (20 postings) that holds only postings already
+# seen: 1 halves the requests of an unchanged board versus 2. 0 = do not stop at seen postings.
+workday_known_stop_pages: 1
+# A posting Workday lists out of order behind such a page would be missed by every read that stops
+# there, so at most once a day a tenant gets a deep read (down to the age cutoff instead). This many per
+# run, so they spread over the runs (430 tenants / 100 per run = each one about every 2 days).
+workday_deep_reads_per_run: 100
 # Eightfold boards whose careers page does not reveal the company domain: {board: domain}
 eightfold_domains: {}

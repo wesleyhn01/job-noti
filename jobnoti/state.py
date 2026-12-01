@@ -2,7 +2,7 @@
 
 {
   "version": 1,
-  "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, last_checked}},
+  "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, gone_since, last_checked}},
   "seen":   {"greenhouse/discord": {"<job id>": "<last seen date>"}},   # every listed id, for new-posting detection
   "jobs":   {"greenhouse/discord#<job id>": {first_seen, posted_at, title, company, location, url, category, status, notified_at}},
   "recent": {"<company|title|location>": "<notified at>"},              # 7-day duplicate window
@@ -52,6 +52,7 @@ class State:
         self.cache: dict = data.get("cache", {})  # fetcher discovery results (Workday sites, Eightfold domains)
         self.outbox: dict = data.get("outbox", {})  # notifications whose send failed, retried first next run
         self.pending: dict = data.get("pending", {})  # candidates whose detail fetch failed, retried next run
+        self.meta: dict = data.get("meta", {})  # e.g. when the last health alert was sent
 
     # -- io --------------------------------------------------------------------------------------
     @classmethod
@@ -65,7 +66,7 @@ class State:
     def to_dict(self) -> dict:
         return {"version": VERSION, "updated_at": dates.iso(dates.utcnow()), "boards": self.boards,
                 "seen": self.seen, "jobs": self.jobs, "recent": self.recent, "cache": self.cache,
-                "outbox": self.outbox, "pending": self.pending}
+                "outbox": self.outbox, "pending": self.pending, "meta": self.meta}
 
     def save(self, path: str) -> None:
         d = os.path.dirname(os.path.abspath(path))
@@ -83,30 +84,50 @@ class State:
     def is_seeded(self, key: str) -> bool:
         return bool(self.boards.get(key, {}).get("seeded_at"))
 
-    def should_skip_gone(self, key: str, now, gone_after: int = 3, recheck_days: int = 7) -> bool:
+    def should_skip_gone(self, key: str, now, gone_after: int = 3, recheck_days: float = 1, gone_hours: float = 72) -> bool:
+        """A board that has answered 'not found' for at least `gone_after` runs AND `gone_hours` hours is
+        read only every `recheck_days`. Both are needed: with hourly runs, 3 runs is only a 3-hour outage."""
         b = self.boards.get(key) or {}
         if b.get("status") != "gone" or int(b.get("gone_streak") or 0) < gone_after:
             return False
+        since = dates.to_datetime(b.get("gone_since"))
+        if since is None or now - since < timedelta(hours=gone_hours):
+            return False
         last = dates.to_datetime(b.get("last_checked"))
         return bool(last and now - last < timedelta(days=recheck_days))
+
+    def last_read(self, key: str) -> str | None:
+        """When the board counts as last read, for its schedule. A failed read (error, suspicious empty
+        listing) does not count, so the board is retried on the next run instead of at the next slot; a
+        blocked one does (retrying a site that blocks us every hour would only prolong the block)."""
+        b = self.boards.get(key) or {}
+        if b.get("status") in ("error", "suspect"):
+            return b.get("last_ok")
+        return b.get("last_checked")
 
     def record_error(self, key: str, status: str, message: str, now) -> None:
         b = self.board(key)
         b["status"] = status
         b["error"] = message[:300]
         b["last_checked"] = dates.iso(now)
+        b.setdefault("failing_since", dates.iso(now))
         if status == "gone":
             b["gone_streak"] = int(b.get("gone_streak") or 0) + 1
+            b.setdefault("gone_since", dates.iso(now))
         else:
             b["fail_streak"] = int(b.get("fail_streak") or 0) + 1
 
     def record_ok(self, key: str, count: int, now, status: str = "ok", note: str = "") -> None:
         b = self.board(key)
         b.update(status=status, last_checked=dates.iso(now), fail_streak=0, gone_streak=0)
+        b.pop("gone_since", None)
         b["error"] = note or None
         if status == "ok":
             b["last_ok"] = dates.iso(now)
             b["last_count"] = count
+            b.pop("failing_since", None)
+        else:  # read, but suspicious (e.g. a sudden empty listing)
+            b.setdefault("failing_since", dates.iso(now))
 
     # -- seen ids --------------------------------------------------------------------------------
     def seen_ids(self, key: str) -> dict:

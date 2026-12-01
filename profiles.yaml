@@ -8,7 +8,7 @@
 #   categories:        [Software, Cybersecurity, IT]   title categories from config.yaml (default: all)
 #   title_include:     ['software (engineer|developer)']  regexes; the title must match one
 #   title_exclude:     ['\bintern\b', 'principal|staff|director']  regexes; drop titles matching any
-#   companies:         [Capital One, Booz Allen]   only these companies (part of the name is enough)
+#   companies:         [Capital One, Booz Allen]   only these companies (whole words of the name are enough)
 #   exclude_companies: [Amazon]
 #   sectors:           [Financial Services, Cybersecurity]  sector or sub-sector names from companies.yaml
 #   locations:         [VA, DC, MD, Remote]   any of: a state (VA or Virginia), US, Remote (remote anywhere),

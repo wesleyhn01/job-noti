@@ -1,0 +1,321 @@
+# Title categories, labelled by hand (expected categories, comma-separated; "-" = none) TAB title.
+# Mostly real titles from 432 live boards (Nov/Dec 2026), plus classic cases. Only clear-cut titles: a
+# bare "Systems Engineer" or "Staff Engineer" (software at one company, hardware at the next) is left
+# out on purpose. test_titles.py checks config.yaml's categories against every line.
+#
+# --- Software ------------------------------------------------------------------------------------
+Software	Software Engineer
+Software	Senior Software Engineer II
+Software	Software Development Engineer in Test
+Software	Junior Software Engineer with Accounting Experience (Mexico)
+Software	Lead Software Engineer, Starship Manufacturing (Application Software)
+Software	Senior PLM Software Engineer, Manufacturing Systems
+Software	Software Engineer, New Grad - Production Infrastructure
+Software	Senior Software Test Engineer (Flight Safety Systems)
+Software	Senior Software Engineer, Test Engineering
+Software	Backend Engineer
+Software	Full Stack Developer
+Software	Front-End Engineer, Design Systems
+Software	iOS Engineer
+Software	Android Developer
+Software	Site Reliability Engineer
+Software	Staff Site Reliability Engineer, Environment Automation
+Software	DevOps Engineer
+Software	Platform Engineer
+Software	Cloud Infrastructure Engineer
+Software	Data Engineer
+Software	Data Engineer, Hardware Reliability (Starlink)
+Software	Machine Learning Engineer
+Software	ML Engineer, Ranking
+Software	AI Engineer
+Software	LLM Inference Engineer
+Software	Embedded Software Engineer
+Software	Firmware Engineer
+Software	Wireless Firmware Validation Engineer
+Software	Kernel Driver Developer
+Software	Driver Software Engineer
+Software	QA Automation Engineer - CDH
+Software	QA Engineer
+Software	SDET II
+Software	Test Automation Engineer
+Software	Salesforce Developer
+Software	ServiceNow Senior Developer
+Software	Senior SAP CPI Developer
+Software	SAP ABAP Developer (100% onsite in St. Louis, MO)
+Software	Mendix Developer (mid-senior)
+Software	Algorithm Developer, Tracking Systems
+Software	Go Developer
+Software	Java Developer
+Software	.NET Developer
+Software	C++ Software Engineer
+Software	Member of Technical Staff
+Software	Member of Engineering (Inference Infrastructure)
+Software	Engineering Manager, Revenue Foundations
+Software	Senior Engineering Manager (L5)
+Software	Engineering Manager, Bots & Fraud
+Software	Engineering Manager - Snowpark
+Software	Cloud Platform Engineering Manager
+Software	Software Engineering Manager
+Software	Research Engineer, Audio and Speech
+Software	AI Research Engineer - Datadog AI Research
+Software	Forward Deployed Engineer - Federal, New Grad 2027
+Software	Senior Forward Deployed Engineer (10569)
+Software	Senior/Staff Forward Deployed Engineer - Computer Use Agents
+Software	Forward Deployed Architect, Industry Solutions
+Software	Senior Partner Solutions Architect - Cloud Platform
+Software	Enterprise Architect – Modern Workplace
+Software	Salesforce Solution Architect
+Software	Sr. Solution Architect
+Software	Software Architect
+Software	Senior Technical Architect, Infrastructure and Cloud
+Software	SWE II, Payments
+Software	SDE III
+Software	Release Engineer
+Software	Build and Release Engineer
+Software	Sitec Infrastructure As Code Automation Engineer Macdill Afb
+Software	Production Engineer
+Software	Programmer Analyst
+Software	Web Developer
+Software	Game Engineer
+Software	Graphics Engineer
+Software	Search Engineer
+Software	Staff / Sr. Staff, Endpoint Client Engineer (C++)
+Software	Senior Software Engineer, Frontend - Care Platform Clinical Workflows
+Software	Lead Software Engineer
+Software	Principal Software Engineer
+Software	Software Engineering Intern, Summer 2027
+Software	Python Engineer, Trading Automation
+Software	Servicenow Engineer, Senior
+Software	Sr. Pega Developer
+Software	Senior Database Reliability Engineer (DBRE)
+Software	Senior Infrastructure Reliability Engineer
+Software	Cloud Infrastructure Automation Engineer
+Software	Engineering Manager, Model Infrastructure
+Software	Research Engineer, Pretraining
+Software	Quantitative Developer - Python
+Software	Senior Software Engineer, Marketing Technology
+Software	Sitec Configuration As Code Automation Engineer Macdill Afb
+Software	(Senior/Junior AI Inference Reliability Engineer, Compute Infra
+# --- Software + Cybersecurity --------------------------------------------------------------------
+Software,Cybersecurity	Senior Security Automation Software Engineer
+Software,Cybersecurity	Security Software Engineer
+Software,Cybersecurity	Application Security Engineer, Backend
+# --- Cybersecurity -------------------------------------------------------------------------------
+Cybersecurity	Security Engineer
+Cybersecurity	DevSecOps Engineer
+Cybersecurity	Cybersecurity Analyst
+Cybersecurity	SOC Analyst
+Cybersecurity	SOC Analyst Tier 2
+Cybersecurity	Security Operations Center Analyst
+Cybersecurity	Penetration Tester
+Cybersecurity	Red Team Operator
+Cybersecurity	Threat Intelligence Analyst
+Cybersecurity	Vulnerability Management Analyst
+Cybersecurity	Incident Response Analyst
+Cybersecurity	Detection Engineer
+Cybersecurity	Malware Analyst
+Cybersecurity	Product Security Engineer
+Cybersecurity	Cloud Security Engineer
+Cybersecurity	Network Security Engineer
+Cybersecurity	Information Security Officer
+Cybersecurity	Senior Information Systems Security Officer (Isso) Cloud
+Cybersecurity	ISSM
+Cybersecurity	Security Control Assessor (Sca) With Top Secret Clearance
+Cybersecurity	Network & Boundary Security Reviewer
+Cybersecurity	Security Reliability & Remediation Engineering Specialist
+Cybersecurity	GRC Analyst
+Cybersecurity	IAM Engineer
+Cybersecurity	Identity and Access Management Analyst
+Cybersecurity	Privileged Access Engineer
+Cybersecurity	Security Architect
+Cybersecurity	Cyber Security Consultant
+Cybersecurity	Digital Forensics Examiner
+Cybersecurity	Security Researcher
+Cybersecurity	Information Assurance Specialist
+Cybersecurity	CISO
+Cybersecurity	FedRAMP Compliance Analyst
+# --- Cybersecurity + IT --------------------------------------------------------------------------
+Cybersecurity,IT	IT Security Analyst
+Cybersecurity,IT	Risk Analyst - IT Risk
+Cybersecurity,IT	IT Audit Manager
+# --- IT ------------------------------------------------------------------------------------------
+IT	IT Specialist
+IT	IT Support Specialist
+IT	IT Customer Service Technician
+IT	IT Support Technician Associate (Winter 2027)
+IT	IT Production Support Technician
+IT	IT Network Infrastructure Technician
+IT	Senior IT Project Manager
+IT	Help Desk Analyst
+IT	Service Desk Technician
+IT	Desktop Support Specialist
+IT	Technical Support Engineer
+IT	Support Engineer
+IT	Senior Product Support Engineer
+IT	Sr. Manager, Support Engineering (Public Sector)
+IT	Systems Administrator
+IT	Linux Administrator
+IT	Network Engineer
+IT	Network Administrator
+IT	Lead Network Infrastructure Technician
+IT	NOC Technician
+IT	Data Center Technician - Dalton, GA
+IT	Data Center Hardware Technician
+IT	Senior Support Engineer - San Francisco
+IT	Database Administrator
+IT	DBA II
+IT	Active Directory Engineer
+IT	M365 Administrator
+IT	Intune Engineer
+IT	VMware Engineer
+IT	Windows Systems Engineer
+IT	IT Systems Engineer
+IT	Business Technology Engineer II
+IT	Information Technology Specialist
+IT	Endpoint Engineer
+# --- Data (new category) -------------------------------------------------------------------------
+Data	Data Scientist
+Data	Senior Data Scientist, Guest & Host
+Data	Staff Data Scientist - Fraud & Risk
+Data	Senior Data Scientist, Risk Adjustment
+Data	Machine Learning Scientist
+Data	Applied Scientist
+Data	Research Scientist, Language Models
+Data	Data Analyst
+Data	Senior Officer, Data Analyst
+Data	Senior Analyst - Data & Analytics
+Data,Software	Analytics Engineer
+Data,Software	Senior Data and Analytics Engineer
+Data	Business Intelligence Analyst
+Data	BI Developer
+Data	Statistician
+Data	Tech Lead Manager, Claude Code Data Scientist
+Data,Software	Senior Data Scientist, Research Engineer
+Data,Software	Research Engineer/Research Scientist-Post Training, Proactivity
+# --- none: hardware, manufacturing, test, quality ------------------------------------------------
+-	Quality Engineer
+-	Senior Quality Engineer
+-	Associate Quality Engineer
+-	Incoming Quality Engineer
+-	Quality Engineer, Electrical
+-	Sr. Quality Engineer, Electronics and Vision Systems
+-	Supplier Quality Engineer (I, II, Senior I, Senior II) - Mechanical
+-	Product Quality Engineer, In-Space Propulsion
+-	Quality Engineer Electro-Mechanical Assembly
+-	2027 Early Career Test & Quality Engineer
+-	Test Engineer, Compute Payload (Starmind)
+-	Principal Test Engineer, Compute Payload (Starmind)
+-	EMI/EMC Test Engineer
+-	Senior Electro-Mechanical Test Engineer
+-	Space Avionics Test Engineer II
+-	Radar Test Engineer
+-	RF Test Engineer
+-	Tire Test Engineer
+-	AV Test Engineer
+-	Senior Flight Test Engineer
+-	Senior Flight Test Engineer - Space Systems
+-	Manufacturing Test Engineer
+-	Manufacturing Test Engineer, Electrical/Mechanical
+-	Senior Manufacturing Test Engineer, Connected Warfare
+-	Mechanical Development & Test Engineer II
+-	Thermal Hardware and Test Engineer II
+-	Hardware Integration Test Engineer
+-	Integration & Test Engineer (Fairings)
+-	Systems Integration & Test Engineer
+-	Assembly Integration & Test Engineer, Satellites
+-	Senior Integration & Test Engineer II
+-	Senior Development Test Engineer - Drones
+-	Automation Engineer - PLC
+-	Manufacturing Automation Engineer
+-	Spacecraft Mechanical Production Engineer (II-III)
+-	Sr. Hardware Reliability Engineer
+-	Lead Electrical Hardware Reliability Engineer (Starshield)
+-	Electrical On-orbit Reliability Engineer, Satellites (Starlink)
+-	Build Engineer (Construction)
+-	Build Engineer, COPVS (Starship)
+-	Equipment Engineering Manager - Solar Cell Factory (Starlink)
+-	Production Reliability Engineer (Starship Electronics)
+-	Propulsion Build Engineer (Starship)
+-	Senior Hardware Reliability Engineer
+-	Data Center Facilities Technician
+-	Principal Research Scientist I - Process Engineering
+-	Personnel Security Analyst
+-	Senior Product Manager II - Identity & Access Management
+-	Cyber Account Executive – Cyber Security & Risk (CSR)
+-	Manufacturing Engineering Manager
+-	Data Center - Manufacturing Engineering Manager
+-	Value Engineering Manager
+-	Legal Engineering Manager (Law Firm, Litigation/Regulatory)
+-	Solutions Engineering Manager, Select & Territory
+-	Mechanical Engineer
+-	Electrical Engineer (Motor Controls)
+-	Senior Thermal Engineer, Space
+-	Principal Space RF Engineer, Antenna & Full-Wave EM Modeling
+-	Staff Turbomachinery Engineer
+-	Senior Roadway Design Engineer
+-	Principal Structural Engineer - Team Manager
+-	Process Development Engineer
+-	Field Service Technician (Appliance Repair) - Virginia Beach, VA
+-	Production Test Technician (Starlink)
+-	Propulsion Technician (Starship)
+-	Avionics Development Technician (Test Racks)
+-	Controls Technician (Starship) - Level 4/5
+-	Senior Automotive Technician (Up to $6,000 Sign on Bonus)
+-	Senior Scientist I, Biologics Drug Product Development
+-	Principal Scientist I, Biologics Drug Product Development
+-	Research Scientist, Protein Engineering
+-	Senior Scientist, Analytical Chemistry
+# --- none: sales, marketing, product/program management, recruiting ----------------------------
+-	Enterprise Account Executive (Cyber)
+-	Sr Enterprise Account Exec, Cybersecurity (Fed - COCOM/SOF)
+-	Cyber Enterprise Account Exec
+-	Security Specialist Account Executive
+-	Security Enterprise Account Executive
+-	AI Security Sales Executive, Public Sector
+-	Senior Sales Manager – Cyber Security & Risk
+-	Senior Specialist Sales Engineer, Data Security
+-	Enterprise Sales Engineer - US Southeast
+-	Senior Pre-Sales Systems Engineer, Higher Education (IN/MI)
+-	Solutions Architect (Pre-sales) - Retail & Consumer Goods
+-	Senior Product Marketing Manager - Incident Response
+-	Principal Technical Marketing Engineer  | UK | Remote
+-	Sr Staff Product Manager - Network Security (Armis/Veza)
+-	Product Manager, Agent Security & Governance
+-	Senior Product Manager AI Security
+-	Product Manager - Network
+-	Technical Program Manager, Product Security
+-	Senior Technical Program Manager, Production IAM
+-	Senior Technical Program Manager, Application & Platform Security
+-	Staff Technical Program Manager, Firmware Lifecycle and Release Management
+-	Senior Technical Program Manager - Infrastructure
+-	Senior Partner Manager - Channels (Security)
+-	Business Development Director, National Security - TS/SCI Clearance
+-	Business Development Manager, Product & Platform
+-	Technical Recruiter (Fixed Term)
+-	IT Recruiter
+-	Software Sales Engineer
+-	Developer Outreach Lead - Bay Area
+-	Head of Scale-ups, Developer GTM
+-	Senior Product Designer, Developer Foundations
+-	Developer Relations Manager
+-	Technical Developer Connections Manager
+-	Senior BMS Project Engineering Manager
+-	Business Developer
+-	Real Estate Developer
+-	Product Developer, Apparel
+# --- none: physical security, guards, other -----------------------------------------------------
+-	Security Guard
+-	Security Officer II
+-	Senior Physical Security Intelligence Analyst
+-	Industrial Security Specialist / Assistant Facility Security Officer (AFSO)
+-	Manager, Corporate Security
+-	Delivery Driver
+-	Registered Nurse
+-	Forensic Accountant
+-	Associate Director - Landscape Architecture - Dublin/Cork
+-	Senior Project Architect
+-	Architect-Aviation
+-	Data Annotation Specialist - German Writer/Translator
+-	Fraud Operations Analyst (Mexico)
+-	Cost Specialist Sr (Data Center)
+-	Senior Electrical Engineer, Data Centers

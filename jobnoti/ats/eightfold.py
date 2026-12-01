@@ -3,6 +3,10 @@
 - Domain: the careers page embeds `domain=<company domain>`; it may redirect to a custom host
   (netflix.eightfold.ai/careers -> explore.jobs.netflix.net/careers), which is followed.
 - Listing (PCS): GET /api/apply/v2/jobs?domain=D&start=N&num=10 (page size is capped at 10).
+  Paging stops early (at a page of seen or too-old postings) only on boards proven to list newest
+  first: once a week a probe checks the default order, then `sort_by=timestamp`, on the first page
+  (at least 5 postings, t_create never increasing); every later page re-checks the order, and a break
+  turns the early stop off. Unproven boards are read in full, as before.
   Newer PCSX sites answer {"message": "PCSX is not enabled..."} on v2 the other way round; both are tried.
 - Detail: GET /api/apply/v2/jobs/{id}?domain=D (job_description HTML), or /api/pcsx/jobs/{id}.
 Eightfold rate-limits per client IP hard (HTTP 429 after a few quick requests); the http layer caps
@@ -28,6 +32,21 @@ _DOMAIN_RES = [
 ]
 
 
+def _desc(positions, after=None, strict_sample: bool = False) -> bool:
+    """t_create never increases along the page (and does not exceed `after`, the previous page's last).
+    strict_sample: also require 5+ postings with at least two distinct times, so a probe proves an order."""
+    if not positions:
+        return not strict_sample
+    ts = [p.get("t_create") for p in positions]
+    if any(not isinstance(t, (int, float)) for t in ts):
+        return False
+    if strict_sample and (len(ts) < 5 or len(set(ts)) < 2):
+        return False
+    if after is not None and ts[0] > after:
+        return False
+    return all(a >= b for a, b in zip(ts, ts[1:]))
+
+
 class Eightfold(Fetcher):
     name = "eightfold"
 
@@ -50,23 +69,72 @@ class Eightfold(Fetcher):
                 return m.group(1)
         raise FetchError("eightfold: company domain not found on the careers page (set eightfold_domains in config.yaml)")
 
+    SORT_PARAMS = ("", "&sort_by=timestamp")  # tried in order by the weekly probe
+    ORDER_TTL_DAYS = 7
+
+    def _v2(self, base, q, start, sort=""):
+        return json_of(self.http.get(f"{base}/api/apply/v2/jobs?{q}&start={start}&num={PAGE}{sort}", ok_statuses=(403, 400)))
+
+    def _newest_first(self, base, q, board, first):
+        """The sort parameter under which this board lists newest first ("" = the default order), or None.
+        Returns (sort, first page data under that sort)."""
+        key = f"eightfold-order:{board}"
+        hit = self.cache.get(key)
+        if hit and (dates.age_days(hit.get("at"), dates.utcnow()) or 1e9) < self.ORDER_TTL_DAYS:
+            sort = hit.get("sort")
+            if sort:
+                first = self._v2(base, q, 0, sort)
+            return sort, first
+        found, data = None, first
+        for sort in self.SORT_PARAMS:
+            d = first if sort == "" else self._v2(base, q, 0, sort)
+            if _desc((d or {}).get("positions") if isinstance(d, dict) else None, strict_sample=True):
+                found, data = sort, d
+                break
+        self.cache[key] = {"sort": found, "at": dates.iso(dates.utcnow())}
+        return found, data
+
     def list_jobs(self, board, cutoff_days=None, known=None):
         base = f"https://{board}.eightfold.ai"
         domain = self._domain(board)
         q = f"domain={quote(domain)}"
         jobs: dict[str, Job] = {}
-        resp = self.http.get(f"{base}/api/apply/v2/jobs?{q}&start=0&num={PAGE}", ok_statuses=(403,))
-        data = json_of(resp)
+        data = self._v2(base, q, 0)
         if isinstance(data, dict) and isinstance(data.get("positions"), list):
+            sort, data = self._newest_first(base, q, board, data)
+            if not (isinstance(data, dict) and isinstance(data.get("positions"), list)):
+                sort, data = None, self._v2(base, q, 0)
             count = int(data.get("count") or 0)
-            self._add_v2(base, data["positions"], jobs)
-            for start in range(PAGE, min(count, PAGE * MAX_PAGES), PAGE):
-                d = json_of(self.http.get(f"{base}/api/apply/v2/jobs?{q}&start={start}&num={PAGE}"))
-                pos = (d or {}).get("positions") or []
+            now, complete, prev_last = dates.utcnow(), True, None
+            pos = data["positions"]
+            start = 0
+            while True:
+                self._add_v2(base, pos, jobs)
+                ts = [p.get("t_create") for p in pos]
+                if sort is not None and not _desc(pos, after=prev_last):
+                    # The order broke: stop trusting it (re-probed next week) and read everything.
+                    sort = None
+                    self.cache[f"eightfold-order:{board}"] = {"sort": None, "at": dates.iso(now)}
+                if sort is not None and pos:
+                    prev_last = ts[-1]
+                    if known is not None and all(str(p["id"]) in known for p in pos):
+                        complete = False
+                        break
+                    ages = [dates.age_days(dates.normalize(t), now) for t in ts]
+                    if cutoff_days is not None and all(a is not None and a > cutoff_days + 1 for a in ages):
+                        complete = False
+                        break
+                start += PAGE
+                if not pos or start >= min(count, PAGE * MAX_PAGES):
+                    break
+                d = self._v2(base, q, start, sort or "")
+                if not isinstance(d, dict) or not isinstance(d.get("positions"), list):
+                    # A partial listing must not pass for a complete one (ids missing from it would age out).
+                    raise FetchError(f"eightfold: unexpected answer for page start={start}")
+                pos = d["positions"]
                 if not pos:
                     break
-                self._add_v2(base, pos, jobs)
-            return Listing(list(jobs.values()))
+            return Listing(list(jobs.values()), complete=complete)
         # PCSX sites
         start, count = 0, None
         while count is None or start < min(count, PAGE * MAX_PAGES):

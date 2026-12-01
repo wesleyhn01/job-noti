@@ -15,6 +15,14 @@ def places(loc):
 
 
 class PlacesTest(unittest.TestCase):
+    def test_ambiguous_names(self):
+        st = lambda loc: [(sorted(p.states), p.us) for p in split_places(loc)]  # noqa: E731
+        self.assertEqual(st("Virginia Beach"), [(["VA"], True)])
+        self.assertEqual(st("Tbilisi, Georgia"), [([], False)])  # the country
+        self.assertEqual(st("Atlanta, Georgia"), [(["GA"], True)])
+        self.assertEqual(st("Kansas City"), [([], None)])  # MO or KS: unknown
+        self.assertEqual(st("Kansas City, KS"), [(["KS"], True)])
+
     def test_us_formats(self):
         cases = {
             "McLean, VA": [(["VA"], True, False)],
@@ -123,6 +131,8 @@ class ProfileTest(unittest.TestCase):
         self.assertIsNone(p.reject(post(salary=make_salary(1, 2), final=False)))  # not judged before the detail
         self.assertEqual(profile(min_salary=115000, unknown_salary="exclude").reject(post(salary=None)), "salary")
         self.assertEqual(profile(min_salary=115000, unknown_salary="exclude").reject(post(salary=make_salary(90000, 120000, "EUR"))), "salary")
+        for cur in ("EUR", "CAD", "GBP"):  # never passes, also when unknown pay is kept (the default)
+            self.assertEqual(p.reject(post(salary=make_salary(150000, 200000, cur))), "salary", cur)
         self.assertIsNone(profile(min_salary=115000, salary_basis="max").reject(post(salary=make_salary(60000, 120000))))
         self.assertEqual(profile(min_salary=115000, salary_basis="min").reject(post(salary=make_salary(100000, 130000))), "salary")
 
@@ -140,6 +150,15 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(profile(exclude_companies=["Capital One"]).reject(post()), "company")
         self.assertIsNone(profile(sectors=["financial services"]).reject(post()))
         self.assertEqual(profile(sectors=["Healthcare"]).reject(post()), "company")
+        # whole words of the name, not any substring
+        self.assertIsNone(profile(companies=["capital one"]).reject(post()))
+        self.assertEqual(profile(companies=["capit"]).reject(post()), "company")
+        self.assertEqual(profile(companies=["ge"]).reject(post(company="Edgewater Networks")), "company")
+        self.assertIsNone(profile(companies=["ge"]).reject(post(company="GE Aerospace")))
+        self.assertIsNone(profile(exclude_companies=["meta"]).reject(post(company="Metaverse Labs")))
+        self.assertEqual(profile(exclude_companies=["meta"]).reject(post(company="Meta")), "company")
+        self.assertEqual(profile(companies=["AT&T"]).reject(post(company="Capital One")), "company")
+        self.assertIsNone(profile(companies=["AT&T"]).reject(post(company="AT&T Inc.")))
 
 
 class ProfileConfigTest(unittest.TestCase):

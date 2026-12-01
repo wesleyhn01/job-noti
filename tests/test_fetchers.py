@@ -159,8 +159,17 @@ class PagedEtagTest(unittest.TestCase):
         lv2.cache, lv2.conditional = lv.cache, True
         listing = lv2.list_jobs("x")
         self.assertEqual(len(listing.jobs), 100)  # only the changed page is parsed
-        self.assertFalse(listing.complete)  # ids on skipped pages were not listed: no pruning
+        # ...and the unchanged pages' ids come from their saved ETag entries: still a complete listing,
+        # so ids that left the board can age out of `seen` (they stayed forever before)
+        self.assertTrue(listing.complete)
+        self.assertEqual(len(listing.still_listed), 107)
         self.assertEqual(len(http2.fake.calls), 3)
+        # an ETag saved by an older version (no ids): unknown pages, so not complete
+        old_cache = {k: {kk: vv for kk, vv in v.items() if kk != "ids"} for k, v in lv.cache.items()}
+        f4, _ = fetchers(routes)
+        lv4 = f4["lever"]
+        lv4.cache, lv4.conditional = old_cache, True
+        self.assertFalse(lv4.list_jobs("x").complete)
         # all pages unchanged: the board is unchanged
         f3, _ = fetchers([("GET", r"lever", (304, ""))])
         lv3 = f3["lever"]
@@ -209,7 +218,8 @@ class WorkdayTest(unittest.TestCase):
         self.assertTrue(listing.complete)
         jobs = {j.title: j for j in listing.jobs}
         fs = jobs["Full-stack Engineer 4, Shopping Tech (Remote - Eligible)"]
-        self.assertEqual(fs.id, "/job/McLean-VA/Full-stack-Engineer-4--Shopping-Tech--Remote---Eligible-_R1006647-1")
+        self.assertEqual(fs.id, "R1006647-1")  # the requisition number: stable when the title or city is edited
+        self.assertEqual(fs.extra["path"], "/job/McLean-VA/Full-stack-Engineer-4--Shopping-Tech--Remote---Eligible-_R1006647-1")
         self.assertTrue(fs.needs_detail)
         wd.detail("capitalone.wd12.myworkdayjobs.com", fs)
         self.assertEqual(fs.posted_at, "2026-11-30")  # detail startDate: a bare date
@@ -228,15 +238,45 @@ class WorkdayTest(unittest.TestCase):
         self.assertEqual(len(listing.jobs), 100)
         self.assertEqual(sum(1 for m, _ in http.fake.calls if m == "POST"), 5)
 
-    def test_stops_after_two_pages_of_known_postings(self):
+    def test_known_page_stop_quick_check_and_daily_deep_read(self):
         def page(offset):
             return {"total": 400, "jobPostings": [{"title": "Software Engineer", "externalPath": f"/job/X/SE_{offset + i}",
                                                    "postedOn": "Posted Today"} for i in range(20)]}
-        f, http = fetchers([("GET", r"robots\.txt", "User-agent: *\nAllow: /Site/"), ("POST", r"/jobs$", [page(o) for o in range(0, 400, 20)])])
+        def read(**kw):
+            http.fake.routes[1][2][:] = [page(o) for o in range(0, 400, 20)] + [page(0)]
+            before = len(http.fake.calls)
+            listing = wd.list_jobs("x.wd1.myworkdayjobs.com", cutoff_days=14, known=known, **kw)
+            return listing, sum(1 for m, _ in http.fake.calls[before:] if m == "POST")
+        f, http = fetchers([("GET", r"robots\.txt", "User-agent: *\nAllow: /Site/"), ("POST", r"/jobs$", [page(0)])])
+        wd = f["workday"]
         known = {f"/job/X/SE_{i}" for i in range(3, 400)}
-        listing = f["workday"].list_jobs("x.wd1.myworkdayjobs.com", cutoff_days=14, known=known)
-        self.assertEqual(sum(1 for m, _ in http.fake.calls if m == "POST"), 3)  # page 1 has new ids; 2 and 3 are all known
+        listing, posts = read()  # no deep read on record: this one goes down to the age cutoff
+        self.assertEqual((posts, listing.complete), (20, True))
+        listing, posts = read()  # page 1 has new ids, page 2 is all seen: stop
+        self.assertEqual((posts, listing.complete), (2, False))
         self.assertEqual({j.id for j in listing.jobs if j.id not in known}, {"/job/X/SE_0", "/job/X/SE_1", "/job/X/SE_2"})
+        listing, posts = read(quick=True)  # quick check: page 1 only
+        self.assertEqual((posts, listing.complete, len(listing.jobs)), (1, False, 20))
+        wd.cache["workday-deep:x.wd1.myworkdayjobs.com"]["at"] = "2026-01-01T00:00:00Z"  # a day+ ago
+        listing, posts = read()
+        self.assertEqual(posts, 20)
+        wd.cache["workday-deep:x.wd1.myworkdayjobs.com"]["at"] = "2026-01-01T00:00:00Z"
+        wd._deep_left = 0  # this run's deep reads used up: a normal read, the deep one waits
+        listing, posts = read()
+        self.assertEqual(posts, 2)
+        f2, _ = fetchers([("GET", r"robots\.txt", "User-agent: *\nAllow: /Site/"), ("POST", r"/jobs$", [page(0)])],
+                         workday_known_stop_pages=0)
+        self.assertTrue(f2["workday"].supports_quick)
+
+    def test_job_ids(self):
+        from jobnoti.ats.workday import workday_job_id
+        self.assertEqual(workday_job_id("/job/Houston-TX/Senior-Data-Analyst---Global-Payment-Network_R1003241-1"), "R1003241-1")
+        self.assertEqual(workday_job_id("/job/Remote-USA/Senior-Engineer_JR-0012345"), "JR-0012345")
+        self.assertEqual(workday_job_id("/job/X/SE_0"), "/job/X/SE_0")  # too short to be a requisition number
+        self.assertEqual(workday_job_id("/job/Austin/Engineer_Lead"), "/job/Austin/Engineer_Lead")  # no digit
+        wd = make_fetchers(None, DEFAULTS)["workday"]
+        self.assertEqual(wd.migrate_id("/job/McLean-VA/Full-stack-Engineer-4_R1006647-1"), "R1006647-1")
+        self.assertIsNone(wd.migrate_id("R1006647-1"))  # already migrated
 
     def test_unknown_tenant_is_gone(self):
         f, _ = fetchers([("GET", r"robots\.txt", (500, "error"))])
@@ -268,9 +308,9 @@ class PhenomTest(unittest.TestCase):
         self.assertIn("Chewy", swe.description_html)  # JSON-LD description
         self.assertEqual(swe.posted_at, "2026-11-02")  # listing date kept over JSON-LD render date
 
-    def test_not_a_phenom_site(self):
+    def test_unexpected_answer_is_an_error_not_gone(self):
         f, _ = fetchers([("POST", r"/widgets", {"something": "else"})])
-        with self.assertRaises(BoardGone):
+        with self.assertRaises(FetchError):
             f["phenom"].list_jobs("example.com")
 
 
@@ -293,6 +333,10 @@ class IcimsTest(unittest.TestCase):
         jobs = ic.list_jobs("careers-peraton").jobs
         self.assertEqual([j.id for j in jobs], ["168627", "174406", "168626"])  # /jobs/intro skipped
         self.assertEqual(jobs[2].title, "Middle East And Africa Intelligence Team Lead (Marc)")  # from the URL slug
+        from jobnoti.ats.icims import title_from_slug
+        self.assertEqual(title_from_slug("sr.-it-help-desk-analyst-ii"), "Sr. IT Help Desk Analyst II")  # IT stays IT
+        self.assertEqual(title_from_slug("c%2B%2B-software-engineer"), "C++ Software Engineer")
+        self.assertEqual(title_from_slug("IT-Specialist"), "IT Specialist")  # capitals already there are kept
         ic.detail("careers-peraton", jobs[0])
         self.assertEqual(jobs[0].title, "Europe / Eurasia Intelligence Team Lead Senior (EERC)")  # exact JSON-LD title
         self.assertEqual(jobs[0].posted_at, "2026-11-20T05:00:00Z")
@@ -318,6 +362,11 @@ class SuccessFactorsTest(unittest.TestCase):
     def test_plain_sitemap_is_gone(self):
         f, _ = fetchers([("GET", r"sitemap\.xml", "<urlset></urlset>")])
         with self.assertRaises(BoardGone):
+            f["successfactors"].list_jobs("example.com")
+
+    def test_maintenance_page_is_an_error_not_gone(self):
+        f, _ = fetchers([("GET", r"sitemap\.xml", "<html><body>We'll be back soon</body></html>")])
+        with self.assertRaises(FetchError):
             f["successfactors"].list_jobs("example.com")
 
 
@@ -378,6 +427,66 @@ class EightfoldTest(unittest.TestCase):
             ("GET", r"api/apply/v2/jobs\?domain=netflix\.com", fixture_json("eightfold_netflix_v2.json")),
         ])
         self.assertEqual(len(f["eightfold"].list_jobs("netflix").jobs), 3)
+
+
+class EightfoldOrderTest(unittest.TestCase):
+    """Early stop only on boards proven to list newest first; every page re-checks the order."""
+    DAY = 86400
+    T0 = 1796083200  # 2026-12-01T00:00:00Z
+
+    def page(self, ids, step=-1, start_t=None, count=60):
+        t = start_t if start_t is not None else self.T0
+        return {"count": count, "positions": [{"id": i, "name": "Software Engineer", "t_create": t + k * step * 3600}
+                                              for k, i in enumerate(ids)]}
+
+    def fetch(self, routes, known=None, cutoff=14, cache=None):
+        f, http = fetchers(routes, eightfold_domains={"acme": "acme.com"})
+        ef = f["eightfold"]
+        if cache is not None:
+            ef.cache = cache
+        listing = ef.list_jobs("acme", cutoff_days=cutoff, known=known)
+        return listing, [u for m, u in http.fake.calls], ef.cache
+
+    def test_default_order_proven_then_stops_at_seen_page(self):
+        routes = [("GET", r"start=0&num=10$", self.page(range(1, 11))),
+                  ("GET", r"start=10&num=10$", self.page(range(11, 21), start_t=self.T0 - 10 * 3600)),
+                  ("GET", r"start=20&num=10$", self.page(range(21, 31), start_t=self.T0 - 20 * 3600))]
+        known = {str(i) for i in range(4, 61)}
+        listing, calls, cache = self.fetch(routes, known=known)
+        self.assertEqual(len(calls), 2)  # page 1 has new ids, page 2 is all seen: stop
+        self.assertFalse(listing.complete)
+        self.assertEqual(cache["eightfold-order:acme"]["sort"], "")
+
+    def test_sort_param_used_when_default_order_is_not_newest_first(self):
+        routes = [("GET", r"start=0&num=10&sort_by=timestamp$", self.page(range(1, 11))),
+                  ("GET", r"start=0&num=10$", self.page(range(1, 11), step=+1)),
+                  ("GET", r"start=10&num=10&sort_by=timestamp$", self.page(range(11, 21), start_t=self.T0 - 10 * 3600))]
+        listing, calls, cache = self.fetch(routes, known={str(i) for i in range(4, 61)})
+        self.assertEqual(cache["eightfold-order:acme"]["sort"], "&sort_by=timestamp")
+        self.assertTrue(all("sort_by" in u for u in calls[1:]))
+        self.assertFalse(listing.complete)
+
+    def test_unproven_or_broken_order_reads_everything(self):
+        unsorted = [("GET", r"start=(\d+)&num=10", self.page(range(1, 11), step=+1, count=30))]
+        listing, calls, cache = self.fetch(unsorted, known={str(i) for i in range(1, 61)})
+        self.assertIsNone(cache["eightfold-order:acme"]["sort"])
+        self.assertEqual(sum("sort_by" not in u for u in calls), 3)  # all 3 pages, as before
+        self.assertTrue(listing.complete)
+        # cached as newest first, but page 2 jumps back up: trust dropped, read on to the end
+        broken = [("GET", r"start=0&num=10$", self.page(range(1, 11), count=30)),
+                  ("GET", r"start=10&num=10$", self.page(range(11, 21), start_t=self.T0 + 5 * self.DAY, count=30)),
+                  ("GET", r"start=20&num=10$", self.page(range(21, 31), start_t=self.T0 - 9 * 3600, count=30))]
+        cache = {"eightfold-order:acme": {"sort": "", "at": "2026-12-01T00:00:00Z"}}
+        listing, calls, cache = self.fetch(broken, known={str(i) for i in range(2, 61)}, cache=cache)  # 1 is new
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(listing.complete)
+        self.assertIsNone(cache["eightfold-order:acme"]["sort"])
+
+    def test_error_page_is_not_a_complete_listing(self):
+        routes = [("GET", r"start=0&num=10$", self.page(range(1, 11), step=+1, count=30)),
+                  ("GET", r"start=10&num=10$", (400, {"message": "bad request"}))]
+        with self.assertRaises(FetchError):
+            self.fetch(routes)
 
 
 class DayforceTest(unittest.TestCase):

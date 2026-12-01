@@ -168,6 +168,20 @@ def content_blocks(blocks: list[Block]) -> list[Block]:
     return out
 
 
+PREFERRED_HEADING = re.compile(r"prefer|nice[- ]to[- ]have|bonus|desired|desirable|\bplus\b|ideal|extra credit|stand out", re.I)
+
+
+def drop_preferred(blocks: list[Block]) -> list[Block]:
+    """Blocks without the sections under a 'Preferred qualifications' / 'Nice to have' heading."""
+    out, skipping = [], False
+    for b in blocks:
+        if b.heading:
+            skipping = bool(PREFERRED_HEADING.search(b.text))
+        if not skipping:
+            out.append(b)
+    return out
+
+
 def qualification_text(blocks: list[Block]) -> str:
     """Text of the qualifications/requirements sections, or '' when the posting has no such heading."""
     out, inside = [], False

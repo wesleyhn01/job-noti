@@ -49,6 +49,8 @@ NON_US = {
     "taiwan", "hong kong", "malaysia", "thailand", "vietnam", "indonesia", "chile", "peru", "egypt", "nigeria",
     "kenya", "ukraine", "serbia", "bulgaria", "estonia", "lithuania", "latvia", "luxembourg", "emea", "apac",
     "latam", "europe", "asia",
+    # The country Georgia, told from the US state by its cities (a bare "Georgia" stays the state).
+    "tbilisi", "batumi", "kutaisi", "rustavi", "sakartvelo",
 }
 # Two-letter country codes that appear as the last part of "City, Region, CC".
 NON_US_CODES = {"CA", "IN", "GB", "UK", "DE", "FR", "IE", "NL", "ES", "IT", "PL", "PT", "IL", "AU", "NZ", "SG", "JP",
@@ -93,7 +95,7 @@ def parse_place(text: str) -> Place:
             for tok in re.split(r"[\s/()-]+", part):
                 if tok in STATES and tok == tok.upper() and len(parts) >= 2 and part != parts[0]:
                     p.states.add(tok)  # "McLean, VA": the code is not the first part
-        scrubbed = re.sub(r"kansas city|virginia beach", lambda m: "", t, flags=re.I)
+        scrubbed = re.sub(r"kansas city", lambda m: "", t, flags=re.I)  # MO or KS: only an explicit state says which
         for m in _NAME_RE.finditer(scrubbed):
             name = m.group(1).lower()
             if name == "washington" and re.search(r"washington,?\s*(d\.?c\.?|district)", t, re.I):
