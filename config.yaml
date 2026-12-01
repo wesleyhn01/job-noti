@@ -6,12 +6,18 @@
 # discord: every new matching posting is sent as a Discord card (settings below).
 # sheet:   every new matching posting becomes a row of the `Jobs` tab of a Google Sheet (needs the
 #          GOOGLE_SERVICE_ACCOUNT_JSON secret and the JOB_SHEET_ID variable). A Claude scheduled task
-#          rates each row against every resume, and `notify-ratings` pings each person once with their
-#          jobs scoring ping_threshold or more. README, "Jobs sheet and resume ratings".
+#          scores each row against the resumes, then `notify-ratings` sends each person ONE Discord
+#          message with every new job of the profiles they follow, best scores first.
+#          README, "Jobs sheet and resume ratings".
 delivery: sheet
 sheet_rows_per_append: 100   # rows per write to the sheet (one API call)
 description_max_chars: 45000 # job description kept in the sheet (a cell holds 50,000 characters)
-ping_threshold: 70           # notify-ratings: minimum score (0-100) to ping; the sheet's Settings tab overrides it
+# notify-ratings (a row of the same name in the sheet's Settings tab overrides each of these):
+strong_match_score: 70       # a score this high counts as a strong match (⭐, and counted in the headline)
+top_matches: 3               # this many best-scoring jobs are full cards with Claude's reason; the rest a ranked list
+rating_wait_hours: 4         # a job the rating task has not scored this long after it was found is sent unscored
+notify_lookback_days: 3      # only jobs found this recently (a person added later is not sent the whole backlog)
+notify_list_max: 40          # list at most this many more jobs per digest; the rest: "… and N more in the jobs sheet"
 
 # --- Discord ----------------------------------------------------------------------------------
 # Users pinged in each alert unless a profile sets its own `mention` (Discord user ids: Settings >

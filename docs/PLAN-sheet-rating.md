@@ -3,6 +3,9 @@
 **Status (2026-12-01): built** (`jobnoti/sheets.py`, `jobnoti/ratings.py`, `docs/rating-prompt.md`,
 workflow, README *Jobs sheet and resume ratings*). Left: the user's setup steps (§2) and creating the
 Claude scheduled task once the sheet id exists. Kept below as the design record.
+**Changed after review:** §1d now sends each person EVERY new job of the profiles they follow
+(`Resumes.profiles`), top 3 by score as cards and the rest ranked, not only jobs scoring ≥ 70; the
+rating task writes one reason per person (README, *Jobs sheet and resume ratings*).
 
 ## 0. Where things stand (read first)
 
