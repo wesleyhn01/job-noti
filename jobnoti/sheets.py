@@ -1,0 +1,238 @@
+"""Google Sheets output (delivery: sheet): every new matching posting becomes a row of the `Jobs` tab.
+
+Auth is a Google service account (free): its JSON key comes from GOOGLE_SERVICE_ACCOUNT_JSON and the
+sheet must be shared with the account's e-mail as Editor. Only the Sheets API v4 REST endpoints are
+used, through `requests`; google-auth only turns the key into an access token.
+
+Column ownership (no write races): GitHub Actions appends rows (A-M) and writes `notified` (T); the
+Claude rating task writes only N-S. See README, "Jobs sheet and resume ratings".
+"""
+from __future__ import annotations
+
+import json
+import time
+from urllib.parse import quote
+
+import requests
+
+from . import dates
+from .notify import WORKPLACE_LABEL, Notification, NotifyError
+
+API = "https://sheets.googleapis.com/v4/spreadsheets"
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+CELL_MAX = 50000  # characters per cell (Google's limit)
+
+JOBS_TAB = "Jobs"
+RESUMES_TAB = "Resumes"
+SETTINGS_TAB = "Settings"
+JOBS_HEADERS = ["job_key", "found_at", "posted", "company", "title", "url", "location", "workplace", "salary",
+                "requirements", "profiles", "category", "description", "rating_status", "best_resume",
+                "best_score", "all_scores", "why", "rated_at", "notified"]
+RESUMES_HEADERS = ["name", "discord_user_id", "resume_url", "active"]
+SETTINGS_HEADERS = ["setting", "value"]
+TABS = {JOBS_TAB: JOBS_HEADERS, RESUMES_TAB: RESUMES_HEADERS, SETTINGS_TAB: SETTINGS_HEADERS}
+
+
+def col_letter(index: int) -> str:
+    """0 -> A, 19 -> T, 26 -> AA."""
+    s, n = "", index + 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _cell(v) -> str:
+    s = "" if v is None else str(v)
+    return s if len(s) <= CELL_MAX else s[:CELL_MAX - 1] + "…"
+
+
+def job_row(n: Notification) -> list[str]:
+    """One `Jobs` row (columns A-M; the rating and notified columns start blank)."""
+    location = n.location or ""
+    if n.also:
+        location += " · also in: " + "; ".join(loc or url for loc, url in n.also)
+    return [_cell(v) for v in (
+        n.job_key or n.url, n.found_iso, n.posted_iso or n.posted, n.company, n.title, n.url, location,
+        WORKPLACE_LABEL.get(n.workplace or "", ""), n.salary or "", n.requirements, ", ".join(n.profiles),
+        n.category, n.description,
+    )]
+
+
+class SheetClient:
+    """Minimal Sheets API v4 client. Errors raise NotifyError (permanent for a 4xx other than 429, as
+    for Discord), so the runner's outbox retries apply unchanged. Never logs the key or the token."""
+
+    def __init__(self, sheet_id: str, credentials_info: dict | None = None, session=None, token=None,
+                 sleep=time.sleep, max_tries: int = 6):
+        if not sheet_id:
+            raise NotifyError("JOB_SHEET_ID is not set")
+        self.sheet_id = sheet_id
+        self.session = session or requests.Session()
+        self.sleep = sleep
+        self.max_tries = max_tries
+        self._token_fn = token  # tests: a callable returning a token
+        self._creds = None
+        if token is None:
+            if not credentials_info:
+                raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON is not set")
+            try:
+                from google.oauth2 import service_account
+                self._creds = service_account.Credentials.from_service_account_info(credentials_info, scopes=SCOPES)
+            except ImportError:
+                raise NotifyError("google-auth is not installed (pip install -r requirements.txt)") from None
+            except Exception as e:  # malformed key: say what kind, never its content
+                raise NotifyError(f"GOOGLE_SERVICE_ACCOUNT_JSON is not a usable service account key ({type(e).__name__})") from None
+
+    @classmethod
+    def from_env(cls, environ) -> "SheetClient":
+        raw = (environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
+        sheet_id = (environ.get("JOB_SHEET_ID") or "").strip()
+        if not raw:
+            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON is not set")
+        try:
+            info = json.loads(raw)
+        except ValueError:
+            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON (paste the whole key file)") from None
+        return cls(sheet_id, info)
+
+    @property
+    def email(self) -> str:
+        return getattr(self._creds, "service_account_email", "") if self._creds else ""
+
+    def _token(self) -> str:
+        if self._token_fn:
+            return self._token_fn()
+        if not self._creds.valid:
+            from google.auth.transport.requests import Request
+            try:
+                self._creds.refresh(Request())
+            except Exception as e:
+                raise NotifyError(f"Google sign-in with the service account failed ({type(e).__name__})") from None
+        return self._creds.token
+
+    def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
+        url = f"{API}/{self.sheet_id}{path}"
+        for attempt in range(self.max_tries):
+            try:
+                resp = self.session.request(method, url, params=params, json=body, timeout=60,
+                                            headers={"Authorization": f"Bearer {self._token()}"})
+            except requests.RequestException as e:
+                if attempt + 1 >= self.max_tries:
+                    raise NotifyError(f"Google Sheets request failed ({type(e).__name__})") from None
+                self.sleep(2 ** attempt)
+                continue
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if attempt + 1 >= self.max_tries:
+                    break
+                try:
+                    wait = float(resp.headers.get("Retry-After") or 0)
+                except ValueError:
+                    wait = 0
+                self.sleep(max(wait, min(2 ** attempt * 2, 60)))
+                continue
+            if resp.status_code >= 400:
+                msg = _error_message(resp)
+                # 401/403/404: the key, the sharing or the sheet id is wrong, not this data: retry later.
+                permanent = resp.status_code not in (401, 403, 404)
+                hint = " (share the sheet with the service account's e-mail as Editor, and check JOB_SHEET_ID)" \
+                    if resp.status_code in (403, 404) else ""
+                raise NotifyError(f"Google Sheets answered HTTP {resp.status_code}: {msg}{hint}", permanent=permanent)
+            try:
+                return resp.json() if resp.content else {}
+            except ValueError:
+                return {}
+        raise NotifyError("Google Sheets kept rate-limiting or failing; giving up for now")
+
+    # -- values ------------------------------------------------------------------------------------
+    def get_values(self, rng: str) -> list[list[str]]:
+        data = self.request("GET", f"/values/{quote(rng, safe='!:')}", params={"valueRenderOption": "FORMATTED_VALUE"})
+        return data.get("values") or []
+
+    def append(self, rng: str, rows: list[list]) -> dict:
+        return self.request("POST", f"/values/{quote(rng, safe='!:')}:append",
+                            params={"valueInputOption": "RAW", "insertDataOption": "INSERT_ROWS"},
+                            body={"values": rows})
+
+    def update(self, data: list[dict]) -> dict:
+        """data: [{"range": "Jobs!T5", "values": [["..."]]}, ...] (RAW: nothing is read as a formula)."""
+        return self.request("POST", "/values:batchUpdate", body={"valueInputOption": "RAW", "data": data})
+
+    # -- tabs --------------------------------------------------------------------------------------
+    def tab_titles(self) -> list[str]:
+        meta = self.request("GET", "", params={"fields": "sheets.properties.title"})
+        return [s["properties"]["title"] for s in meta.get("sheets") or []]
+
+    def ensure_tabs(self, tabs: dict[str, list[str]], log=print) -> list[str]:
+        """Create missing tabs, each with its header row frozen; write headers into an empty row 1.
+        Never touches a tab that already has data. Returns what it did, for the log."""
+        done = []
+        existing = set(self.tab_titles())
+        missing = [t for t in tabs if t not in existing]
+        if missing:
+            self.request("POST", ":batchUpdate", body={"requests": [
+                {"addSheet": {"properties": {"title": t, "gridProperties": {"frozenRowCount": 1}}}} for t in missing]})
+            done += [f"created tab {t}" for t in missing]
+        for t, headers in tabs.items():
+            if not self.get_values(f"{t}!1:1"):
+                self.update([{"range": f"{t}!A1", "values": [headers]}])
+                done.append(f"wrote headers of {t}")
+        return done
+
+
+def _error_message(resp) -> str:
+    try:
+        return str((resp.json().get("error") or {}).get("message") or "")[:200]
+    except (ValueError, AttributeError):
+        return resp.text[:200]
+
+
+class SheetSink:
+    """Runner notifier for delivery: sheet. `send_batch` appends one row per notification to `Jobs`.
+    Keys already in column A are skipped, so a message resent after a crash never adds a second row."""
+
+    max_chars = None  # no per-message character limit, unlike Discord
+
+    def __init__(self, client: SheetClient, max_batch: int = 100, log=print):
+        self.client = client
+        self.max_batch = max(1, int(max_batch))
+        self.log = log
+        self._keys: set[str] | None = None
+
+    def _prepare(self) -> None:
+        if self._keys is not None:
+            return
+        self.client.ensure_tabs({JOBS_TAB: JOBS_HEADERS})
+        self._keys = {r[0] for r in self.client.get_values(f"{JOBS_TAB}!A2:A") if r}
+
+    def send(self, n: Notification) -> None:
+        self.send_batch([n])
+
+    def send_batch(self, notes: list[Notification]) -> None:
+        self._prepare()
+        rows, keys = [], []
+        for n in notes:
+            row = job_row(n)
+            if row[0] in self._keys or row[0] in keys:
+                continue
+            rows.append(row)
+            keys.append(row[0])
+        if not rows:
+            return
+        self.client.append(f"{JOBS_TAB}!A1", rows)
+        self._keys.update(keys)
+
+
+def settings(client: SheetClient) -> dict[str, str]:
+    """The optional `Settings` tab: column A names, column B values (a missing tab means no settings)."""
+    try:
+        rows = client.get_values(f"{SETTINGS_TAB}!A1:B")
+    except NotifyError as e:
+        if "HTTP 400" in str(e):  # "Unable to parse range": no such tab
+            return {}
+        raise
+    return {str(r[0]).strip().lower(): str(r[1]).strip() for r in rows if len(r) >= 2 and r[0]}
+
+
+def now_iso() -> str:
+    return dates.iso(dates.utcnow())

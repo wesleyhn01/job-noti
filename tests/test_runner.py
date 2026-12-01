@@ -19,7 +19,8 @@ from jobnoti.runner import Runner
 from jobnoti.state import State
 
 NOW = dates.to_datetime("2026-11-30T20:00:00Z")
-BASE = load_config("config.yaml", None)  # one default profile: every category
+# One default profile (every category), and every board read on every run whatever config.yaml schedules.
+BASE = {**load_config("config.yaml", None), "schedules": {}}
 DESC = "<h3>About the role</h3><p>You will build payment APIs for the card platform in Python on AWS.</p><h3>Requirements</h3><ul><li>3+ years of experience</li></ul>"
 
 

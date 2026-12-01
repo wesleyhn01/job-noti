@@ -31,7 +31,7 @@ from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
 from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
 from .models import Fetcher, Job, Listing
-from .notify import MAX_EMBEDS, PLATFORM_NAMES, Notification, NotifyError, pack
+from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, PLATFORM_NAMES, Notification, NotifyError, pack
 from .places import detect_workplace, split_places
 from .profiles import Posting
 from .schedule import Scheduler
@@ -439,12 +439,14 @@ class Runner:
         or the run ends; alerts found together go out as one message of up to 10 cards."""
         if not self._buffer:
             return
-        full = len(self._buffer) >= MAX_EMBEDS
+        max_batch = int(getattr(self._notifier, "max_batch", MAX_EMBEDS))  # the jobs sheet takes 100 rows at once
+        full = len(self._buffer) >= max_batch
         if not (force or full or time.monotonic() - self._buffer_since >= self._batch_seconds()):
             return
         items, self._buffer = self._buffer, []
         batching = bool(self.cfg.get("batch_alerts", True)) and hasattr(self._notifier, "send_batch")
-        groups = pack([n for _, n, *_ in items], max_embeds=MAX_EMBEDS if batching else 1)
+        groups = pack([n for _, n, *_ in items], max_embeds=max_batch if batching else 1,
+                      max_chars=getattr(self._notifier, "max_chars", MAX_MESSAGE_CHARS))
         i = 0
         for g in groups:
             self._send_message(items[i:i + len(g)])
@@ -706,7 +708,14 @@ class Runner:
             workplace=j.workplace,
             profiles=[p.name for p in matched],
             mentions=mentions_for(matched, self.cfg["mention_user_ids"]),
+            **(self._sheet_fields(c, text, posted) if self.cfg.get("delivery") == "sheet" else {}),
         )
+
+    def _sheet_fields(self, c: Candidate, text: str, posted: str) -> dict:
+        """Extra columns of the jobs sheet: unique key, full plain-text description, ISO times."""
+        limit = int(self.cfg.get("description_max_chars") or 45000)
+        return {"job_key": c.key, "description": text if len(text) <= limit else text[:limit - 1] + "…",
+                "posted_iso": posted or "", "found_iso": c.first_seen or ""}
 
     def _salary_color(self, salary) -> int:
         """Card colour from yearly USD pay (mid of the range): the first salary_colors step it reaches;

@@ -58,6 +58,12 @@ class Notification:
     color: int | None = None   # card colour (by salary when set), else by category
     source: str = ""           # platform the posting came from, e.g. "Workday"
     found: str = ""            # when job-noti found it, e.g. "Nov 30, 2:17 PM ET"
+    # For the jobs sheet (delivery: sheet); empty for Discord delivery, so the queued state stays small.
+    job_key: str = ""          # state key "ats/board#id": the sheet's unique row id
+    description: str = ""      # plain-text description
+    posted_iso: str = ""       # posted time (ISO) or date, as the platform gave it
+    found_iso: str = ""        # when job-noti first saw it (ISO UTC)
+    match: str = ""            # rating pings: "Skyler · 82/100 · why"
 
     def footer(self) -> str:
         if self.layout == "lines":
@@ -88,7 +94,8 @@ class Notification:
     def _fields_embed(self) -> dict:
         def f(name, value, inline=True):
             return {"name": name, "value": (value or "—")[:1024], "inline": inline}
-        fields = [
+        fields = [f("🎯 Match", self.match, inline=False)] if self.match else []
+        fields += [
             f("💰 Salary", self.salary or "Not listed"),
             f("📍 Location", self.location[:300] or "Not listed"),
             f("🏢 Workplace", WORKPLACE_LABEL.get(self.workplace or "", "Not stated")),
@@ -106,6 +113,8 @@ class Notification:
 
     def _lines_embed(self) -> dict:
         lines = [self.company]
+        if self.match:
+            lines.append(f"**Match:** {self.match}")
         if self.summary:
             lines.append(self.summary)
         if self.requirements:
@@ -166,12 +175,14 @@ def embed_chars(e: dict) -> int:
     return n + sum(len(f["name"]) + len(f["value"]) for f in e.get("fields", []))
 
 
-def pack(notes: list[Notification], max_embeds: int = MAX_EMBEDS) -> list[list[Notification]]:
-    """Split notifications into messages within Discord's per-message limits, keeping their order."""
+def pack(notes: list[Notification], max_embeds: int = MAX_EMBEDS,
+         max_chars: int | None = MAX_MESSAGE_CHARS) -> list[list[Notification]]:
+    """Split notifications into messages within Discord's per-message limits, keeping their order.
+    max_chars None: count only (the jobs sheet has no per-message character limit)."""
     out, cur, size = [], [], 0
     for n in notes:
-        c = embed_chars(n.embed())
-        if cur and (len(cur) >= max_embeds or size + c > MAX_MESSAGE_CHARS):
+        c = embed_chars(n.embed()) if max_chars else 0
+        if cur and (len(cur) >= max_embeds or (max_chars and size + c > max_chars)):
             out.append(cur)
             cur, size = [], 0
         cur.append(n)
@@ -188,14 +199,18 @@ def _button(n: Notification) -> dict | None:
     return {"type": 2, "style": 5, "label": label if len(label) <= 80 else label[:79] + "…", "url": n.url}
 
 
-def batch_payload(notes: list[Notification], buttons: bool = True) -> dict:
-    """One message: the cards, the mentions of every card (once each), an Apply button per card."""
-    mentions: list[str] = []
-    for n in notes:
-        mentions += [m for m in n.mentions if m not in mentions]
-    content = " ".join(f"<@{u}>" for u in mentions)
-    if len(notes) > 1:
-        content = (content + " " if content else "") + f"**{len(notes)} new jobs**"
+def batch_payload(notes: list[Notification], buttons: bool = True, content: str | None = None,
+                  mentions: list[str] | None = None) -> dict:
+    """One message: the cards, the mentions of every card (once each), an Apply button per card.
+    `content` and `mentions` replace the default text and the users pinged (rating pings)."""
+    if mentions is None:
+        mentions = []
+        for n in notes:
+            mentions += [m for m in n.mentions if m not in mentions]
+    if content is None:
+        content = " ".join(f"<@{u}>" for u in mentions)
+        if len(notes) > 1:
+            content = (content + " " if content else "") + f"**{len(notes)} new jobs**"
     body = {"content": content, "embeds": [n.embed() for n in notes], "allowed_mentions": {"parse": [], "users": mentions[:100]}}
     if buttons:
         btns = [b for n in notes if (b := _button(n))][:MAX_BUTTONS]
@@ -226,16 +241,17 @@ class DiscordWebhook:
     def send(self, n: Notification) -> None:
         self.send_batch([n])
 
-    def send_batch(self, notes: list[Notification]) -> None:
+    def send_batch(self, notes: list[Notification], content: str | None = None,
+                   mentions: list[str] | None = None) -> None:
         """Send up to 10 cards as one message (see pack())."""
-        body = batch_payload(notes, buttons=self.buttons)
+        body = batch_payload(notes, buttons=self.buttons, content=content, mentions=mentions)
         try:
             self.send_payload(body)
         except NotifyError as e:
             if not (e.permanent and body.get("components")):
                 raise
             self.buttons = False  # Discord refused the buttons: never lose an alert over them
-            self.send_payload(batch_payload(notes, buttons=False))
+            self.send_payload(batch_payload(notes, buttons=False, content=content, mentions=mentions))
 
     def send_payload(self, body: dict) -> None:
         for attempt in range(self.max_tries):

@@ -1,6 +1,8 @@
 # Plan: twice-daily jobs sheet, resume rating by Claude, grouped Discord pings
 
-Handoff for a new session. Everything needed is here; nothing below is built yet.
+**Status (2026-12-01): built** (`jobnoti/sheets.py`, `jobnoti/ratings.py`, `docs/rating-prompt.md`,
+workflow, README *Jobs sheet and resume ratings*). Left: the user's setup steps (§2) and creating the
+Claude scheduled task once the sheet id exists. Kept below as the design record.
 
 ## 0. Where things stand (read first)
 

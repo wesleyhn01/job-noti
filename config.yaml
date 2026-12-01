@@ -2,6 +2,17 @@
 # Secrets do NOT go here: DISCORD_WEBHOOK_URL and DISCORD_USER_IDS come from the environment
 # (GitHub Actions secrets). Check your edits with `python -m jobnoti validate`.
 
+# --- Delivery ---------------------------------------------------------------------------------
+# discord: every new matching posting is sent as a Discord card (settings below).
+# sheet:   every new matching posting becomes a row of the `Jobs` tab of a Google Sheet (needs the
+#          GOOGLE_SERVICE_ACCOUNT_JSON secret and the JOB_SHEET_ID variable). A Claude scheduled task
+#          rates each row against every resume, and `notify-ratings` pings each person once with their
+#          jobs scoring ping_threshold or more. README, "Jobs sheet and resume ratings".
+delivery: sheet
+sheet_rows_per_append: 100   # rows per write to the sheet (one API call)
+description_max_chars: 45000 # job description kept in the sheet (a cell holds 50,000 characters)
+ping_threshold: 70           # notify-ratings: minimum score (0-100) to ping; the sheet's Settings tab overrides it
+
 # --- Discord ----------------------------------------------------------------------------------
 # Users pinged in each alert unless a profile sets its own `mention` (Discord user ids: Settings >
 # Advanced > Developer Mode, then right-click a user > Copy User ID). DISCORD_USER_IDS overrides this.
@@ -199,24 +210,26 @@ skills:
   - VMware
 
 # --- Polling schedule ---------------------------------------------------------------------
-# The workflow runs hourly. Boards of the platforms listed under a schedule are fetched only at the
-# first run after each of its times (in `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT).
-# These platforms rate-limit or block heavy clients, so they are read twice a day instead of 24x.
-# Each read reports everything that appeared since the previous read (postings are found by id,
-# not by time window). 13:00 + 20:00 gave about the shortest wait from posting to alert for 4,940
-# title-matching postings (last 60 days, 305 companies, Nov 2026): postings go live mostly
-# 10 AM-7 PM Eastern, peaking noon-4 PM. See README, "Polling schedule".
+# Boards of the platforms listed under a schedule are fetched only at the first run after each of its
+# times (in `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT). `platforms: ["*"]` = every platform
+# not listed under another schedule. Each read reports everything that appeared since the previous read
+# (postings are found by id, not by time window). 13:00 + 20:00 gave about the shortest wait from
+# posting to alert for 4,940 title-matching postings (last 60 days, 305 companies, Nov 2026): postings
+# go live mostly 10 AM-7 PM Eastern, peaking noon-4 PM. See README, "Polling schedule".
+# Everything is read twice a day so the workflow fits GitHub's 2,000 free minutes of a private repo
+# (README, "Running it for free"); the workflow fires at both possible UTC hours of each time (daylight
+# saving), and the run that is not due finds nothing to read. A run out of time leaves the rest due for
+# the next one, an hour later.
 # A single board can override this in companies.yaml with `schedule: every_run` or
 # `schedule: twice_daily`. `python -m jobnoti run --all-boards` ignores schedules for one run.
 schedules:
   twice_daily:
     times: ["13:00", "20:00"]
-    platforms: [workday, eightfold, workable]
+    platforms: ["*"]
     # Between those times, every run reads just the first page (20 newest postings) of each site of
-    # these platforms: about 1 request per Workday board per hour, so new postings are announced within
-    # about an hour instead of up to 17. A blocked check stops the rest for that run; it never counts as
-    # the scheduled read and never marks a board. Remove a platform to turn its checks off.
-    quick_check: [workday]
+    # these platforms (e.g. [workday]: about 1 request per Workday board per run). Off: with only the
+    # twice-daily workflow runs there is no run in between.
+    quick_check: []
 
 # --- Fetching ---------------------------------------------------------------------------------
 workers: 16                 # boards fetched in parallel (shared by every platform not listed below)

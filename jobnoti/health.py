@@ -60,7 +60,8 @@ def problems(state, boards, now, cfg) -> list[str]:
 
     stuck = [e for e in state.outbox.values() if int(e.get("attempts") or 0) >= 3]
     if stuck:
-        lines.append(f"{len(stuck)} alert(s) could not be sent to Discord after 3+ tries (still retrying)")
+        where = "written to the jobs sheet" if cfg.get("delivery") == "sheet" else "sent to Discord"
+        lines.append(f"{len(stuck)} alert(s) could not be {where} after 3+ tries (still retrying)")
     return lines
 
 

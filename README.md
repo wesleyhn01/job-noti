@@ -25,6 +25,11 @@ The card's colour shows the pay: green $150k+, blue $115k+, amber below, grey wh
 `alert_layout: lines`, `batch_alerts: false` and `apply_button: false` bring back the plain one-message-
 per-posting format. If Discord refuses the buttons, the message is sent again without them.
 
+**As configured now (`delivery: sheet`)** the postings go to a **Google Sheet** instead, a Claude
+scheduled task rates each one against every resume, and each person gets **one Discord message** with
+all their jobs scoring 70+; see *Jobs sheet and resume ratings*. `delivery: discord` in `config.yaml`
+brings back the cards above, sent as postings are found.
+
 The summary and requirements come from the description by regex (no AI): boilerplate (About us,
 Benefits, EEO) is skipped, the summary is the first sentence about the role, and the requirements
 line holds years of experience, up to 4 skills, degree and clearance. Salary comes from the
@@ -41,9 +46,95 @@ platform's pay fields when it has them, else from the description.
 4. Edit **`profiles.yaml`** (below). In **Actions → Job alerts → Run workflow**, run `test-webhook`
    (one sample alert), then `preview` (what your profiles match right now, nothing sent).
 5. Run `run` once. The first run **seeds** every board silently (records what is already open);
-   from the next hourly run on, only new postings are announced.
+   from the next read on, only new postings are announced (or added to the sheet).
 6. Check that run's log for Workday: if it says "skipped (platform blocking the runner)", Workday blocks
    GitHub's runners; *Running it for free* (below) has the free fix, and the other options.
+
+## Jobs sheet and resume ratings
+
+With `delivery: sheet` (the current setting), twice a day:
+
+```
+GitHub Actions  ~1:17 PM / ~8:17 PM ET  read every board → append each new matching posting to the sheet
+Claude task     2:13 PM / 9:13 PM ET    score each new row 0-100 against every resume → write the scores
+GitHub Actions  ~3 PM / ~10 PM ET       per person: ONE Discord message with all their jobs scoring ≥ 70
+```
+
+Every posting that passes `profiles.yaml` goes into the sheet, whatever its score. The sheet has three tabs:
+
+- **`Jobs`** (one row per posting, header row frozen). Actions writes A-M and T, the Claude task
+  writes only N-S, so the two never overwrite each other:
+
+  | | A job_key | B found_at | C posted | D company | E title | F url | G location | H workplace | I salary | J requirements | K profiles | L category | M description |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+  | | N rating_status | O best_resume | P best_score | Q all_scores | R why | S rated_at | T notified |
+  |---|---|---|---|---|---|---|---|
+  | example | `rated` | Skyler | 82 | `Skyler 82; Jordan 55` | one sentence | ISO time | `Skyler 2026-12-02T20:05:00Z` |
+
+  `job_key` is unique (`ats/board#id`); a row is never added twice. N is blank for a new row, `rated`
+  or `error` after the Claude task. The description (cut at 45,000 characters, `description_max_chars`)
+  is there so the rating never needs to open job sites.
+- **`Resumes`** (you fill it): `name | discord_user_id | resume_url | active`. `resume_url` is a Google
+  Doc or a PDF in your Drive; `active` TRUE/FALSE.
+- **`Settings`** (optional): a row `ping_threshold | 70` changes the minimum score that pings
+  (default `ping_threshold` in `config.yaml`).
+
+**Pings** (`python -m jobnoti notify-ratings`): for each active person, every `rated` row where their
+score is at least the threshold and column T does not name them yet goes into **one** message that
+pings only them (`<@id> **Skyler: 4 new jobs match your resume**`), highest score first, one card per
+job with a 🎯 Match field (`Skyler · 82/100 · why`) and Apply buttons. More than 10 jobs: further
+messages of up to 10 cards, without a second ping. A job above the threshold for two people is in
+both messages. After each message, `Name <time>` is added to column T of its rows, so a re-run never
+pings twice; a failed send leaves T alone and the next notify run retries.
+
+### Setup (one time, ~20 minutes)
+
+1. **Discord**: create (or regenerate) the channel webhook and save it as the GitHub secret
+   `DISCORD_WEBHOOK_URL`. Each person's user id (**User Settings → Advanced → Developer Mode**, then
+   right-click the user → **Copy User ID**) goes in the `Resumes` tab.
+2. **Google Sheet**: create an empty sheet in Google Sheets. Its id is the part of the URL between
+   `/d/` and `/edit`.
+3. **Google service account** (free): [console.cloud.google.com](https://console.cloud.google.com) →
+   create a project → **APIs & Services → Enable APIs and services** → *Google Sheets API* → Enable →
+   **IAM & Admin → Service accounts → Create service account** (no roles needed) → open it → **Keys →
+   Add key → Create new key → JSON** (a file downloads). Share the sheet with the account's e-mail
+   (`…@….iam.gserviceaccount.com`) as **Editor**. The key file is a password: keep it only in GitHub
+   secrets, delete the download afterwards.
+4. **GitHub** (**Settings → Secrets and variables → Actions**): secret `GOOGLE_SERVICE_ACCOUNT_JSON` =
+   the whole content of the JSON file; on the **Variables** tab, variable `JOB_SHEET_ID` = the sheet id.
+   **Settings → Actions → General → Workflow permissions**: *Read and write*.
+5. **Actions → Job alerts → Run workflow → `setup-sheet`**: creates the `Jobs`, `Resumes` and
+   `Settings` tabs with their headers (it never touches a tab that already has data).
+6. **Resumes**: upload them to your Google Drive and fill the `Resumes` tab.
+7. **Claude**: in claude.ai **Settings → Connectors**, connect *Google Sheets* and *Google Drive*. Then
+   create the scheduled task with the prompt in [`docs/rating-prompt.md`](docs/rating-prompt.md)
+   (sheet id filled in), new session per run, those two connectors, schedule 2:13 PM and 9:13 PM
+   Eastern (`CRON_TZ=America/New_York 13 14,21 * * *`). Claude can create it for you from a session
+   in this repository: ask it to "create the rating scheduled task from docs/rating-prompt.md".
+8. **First runs**: `test-webhook` (checks Discord), then `run` (seeds silently: the first read only
+   records what is already posted; the sheet fills from the next read on). `notify-ratings` can be
+   started by hand any time; it pings nobody twice.
+
+### Things to know
+
+- **Latency**: a posting reaches you up to ~12 h after it goes up plus ~2 h for rating and the
+  notify run (twice-daily reads), instead of within the hour. That buys the free private minutes and
+  one grouped ping per person.
+- **Cost**: Actions ≈ 1,400-1,650 of the 2,000 free private minutes a month (estimate, see *Running
+  it for free*). The Claude task runs on your Claude plan: no API bill, but it counts toward the plan's
+  usage limits (twice a day, tens of rows per run).
+- **Scores vary a little**: an LLM's scores are not exactly repeatable. The fixed rubric in the prompt
+  keeps them comparable; `rating_status` and `notified` make each row rated once and each person
+  pinged once per job. To re-rate a row, clear its N cell.
+- **GitHub schedule delays**: scheduled runs often start 10-40 minutes late, hence the hour of slack
+  before the rating and the notify run. Each cron fires at both possible UTC hours (daylight saving);
+  the one that is not due finds nothing to do.
+- **Discord** still gets the daily health alert (`DISCORD_HEALTH_WEBHOOK_URL`, else the main webhook).
+- **Size**: a sheet holds 10 million cells; 20 columns × ~100 rows a day lasts years. Archive old rows
+  (move them to another tab) if it gets slow.
+- **Privacy**: the sheet is readable by the service account, and the sheet and resumes by Claude
+  through your connectors. Keep the repository private.
 
 ## Profiles (`profiles.yaml`)
 
@@ -117,11 +208,14 @@ generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 | `python -m jobnoti run` | fetch the due boards, send new matches, save state (`state/state.json`) |
 | `python -m jobnoti run --dry-run` | the same without sending or saving |
 | `python -m jobnoti run --all-boards` | ignore the twice-daily schedule for one run |
+| `python -m jobnoti setup-sheet` | create the jobs sheet's tabs and headers (needs `GOOGLE_SERVICE_ACCOUNT_JSON`, `JOB_SHEET_ID`) |
+| `python -m jobnoti notify-ratings` | ping each person once with their rated jobs at or above `ping_threshold` |
 | `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
 | `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 
 All of them except `gen-companies` can be started from **Actions → Job alerts → Run workflow**.
-Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHOOK_URL` for `run`.
+Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHOOK_URL` for `run`
+(`delivery: discord`) or `GOOGLE_SERVICE_ACCOUNT_JSON` and `JOB_SHEET_ID` (`delivery: sheet`).
 
 ## How it works
 
@@ -161,16 +255,19 @@ detail page is requested; those postings wait for the next run.
 lists platforms where most boards failed this run (e.g. Workday blocking the runner), boards failing
 for 3+ days (`health_board_days`), and alerts Discord kept refusing. `health_alert: false` turns it off.
 
-**Schedule.** The workflow runs hourly at :17 (one run at a time). Workday (430 boards), Eightfold
-(22) and Workable (6) rate-limit or block frequent clients, so they are read twice a day: the first run
-after **1 PM** and after **8 PM** Eastern. Each read reports everything since the previous read, a
+**Schedule.** As configured now, **every** board is read twice a day, the first run after **1 PM** and
+after **8 PM** Eastern (`platforms: ["*"]`), and the workflow fires only around those times (one run at
+a time), to fit a private repository's free minutes (*Running it for free*, option 3). Earlier setup,
+for a public repository: the workflow ran hourly at :17 and only Workday (430 boards), Eightfold (22)
+and Workable (6), which rate-limit or block frequent clients, were on the twice-daily schedule. Each read reports everything since the previous read, a
 skipped or out-of-time run is caught up by the next one, and the times are in `config.yaml`
 `schedules`. They were chosen from 4,940 exact publish times (305 companies, last 60 days): postings
 go live mostly 10 AM–7 PM Eastern, peaking noon–4 PM, and 1 PM + 8 PM gives an average wait of about
 5 hours versus 6.2 for 9 AM + 5 PM. (Those three platforms publish only dates, so their own hours
 could not be measured.)
 
-Between those two reads, every hourly run also gives each Workday board a **quick check**: the first
+With hourly runs and `quick_check: [workday]` (off now: there is no run in between), every hourly run
+between those two reads also gives each Workday board a **quick check**: the first
 page (20 newest postings) of each career site, about one request per board. New postings on it are
 announced within about an hour instead of up to 17. A quick check never counts as the scheduled read
 and never marks a board; if Workday blocks one, the rest are skipped for that run (`quick_check` under
@@ -223,8 +320,10 @@ Everything here costs nothing. What decides the setup is Workday: its Cloudflare
 runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and
 whether it does for you shows on the first real run.
 
-**1. Public repository + GitHub-hosted runners: the default, nothing to set up.** Public repositories
-get unlimited free Actions minutes, so the hourly runs with Workday quick checks cost nothing. If
+**1. Public repository + GitHub-hosted runners.** Public repositories get unlimited free Actions
+minutes, so hourly runs with Workday quick checks (`cron: "17 * * * *"` in the workflow,
+`quick_check: [workday]`, and `platforms: [workday, eightfold, workable]` under `twice_daily`) cost
+nothing. If
 Workday blocks the runner, the run notices: after 5 Workday boards in a row answer with a bot
 challenge, its other boards are skipped for that run (`blocked_platform_limit`), so a block costs
 about 5 requests per run instead of 430, and every other platform carries on as usual. The run log
@@ -251,14 +350,23 @@ and when you start it, never on pull requests, so strangers cannot run code on y
 it; on a public repository still keep *Settings → Actions → General* requiring approval before fork
 pull request workflows run for outside contributors (the strictest option), or make the repository private.
 
-**3. Private repository + GitHub-hosted runners.** Keeps your profiles private, but the Free plan
-includes 2,000 Actions minutes a month (each job rounded up to the minute; check your plan).
-Estimated use as configured: an hourly run is ~1 minute of setup, ~1-2 minutes for the ~480
-non-Workday boards and ~4 minutes of Workday quick checks, and the 1 PM / 8 PM runs take ~10-20
-minutes: roughly **4,000-5,000 minutes a month**, over the limit. To fit: remove `workday` from
-`quick_check` in `config.yaml` and run every 2 hours (`cron: "17 */2 * * *"` in the workflow), about
-1,500-2,000 minutes; Workday then alerts only twice a day. Workday blocking applies as in option 1.
-**Settings → Billing** shows the real figure. (Private + option 2 has no minute limit.)
+**3. Private repository + GitHub-hosted runners: the current setup.** Keeps your profiles private;
+the Free plan includes 2,000 Actions minutes a month (each job rounded up to the minute; check your
+plan). So every platform is read only at 1 PM and 8 PM Eastern (`schedules.twice_daily.platforms:
+["*"]`, no quick checks) and the workflow fires only around those times:
+
+| Job | Runs a day | Minutes each | Per day |
+|---|---|---|---|
+| Read every board (Workday ~430 boards at 0.5 s pacing, plus up to 100 deep reads) | 2 | ~15-25 | 30-50 |
+| The same cron at the other UTC hour (daylight saving), not due: nothing to read | 2 | ~1 | 2 |
+| `notify-ratings` (both UTC hours of ~3 PM and ~10 PM) | 4 | ~1 | 4 |
+
+About **45-55 minutes a day, ~1,400-1,650 a month** (estimate; **Settings → Billing** shows the real
+figure). If it runs close to 2,000, set `workday_deep_reads_per_run: 50` first. A read that runs out
+of time (`run_budget_minutes`) leaves the rest due for the run an hour later. If Workday blocks
+GitHub's runners, the cutoff of option 1 applies (cheap), but Workday jobs then only come back with
+option 2. Going back to hourly reads (`cron: "17 * * * *"`, `quick_check: [workday]`) costs about
+4,000-5,000 minutes a month. (Private + option 2 has no minute limit.)
 
 **4. No GitHub Actions: a scheduled job on your own machine.** The program runs anywhere with Python
 3.12; the state then stays in `state/state.json` on that machine instead of the `state` branch.
