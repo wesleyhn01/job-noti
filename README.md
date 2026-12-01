@@ -42,6 +42,8 @@ platform's pay fields when it has them, else from the description.
    (one sample alert), then `preview` (what your profiles match right now, nothing sent).
 5. Run `run` once. The first run **seeds** every board silently (records what is already open);
    from the next hourly run on, only new postings are announced.
+6. Check that run's log for Workday: if it says "skipped (platform blocking the runner)", Workday blocks
+   GitHub's runners; *Running it for free* (below) has the free fix, and the other options.
 
 ## Profiles (`profiles.yaml`)
 
@@ -215,14 +217,69 @@ Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) a
 [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator), taking the cheaper
 method where they differ.
 
+## Running it for free
+
+Everything here costs nothing. What decides the setup is Workday: its Cloudflare may block GitHub's
+runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and
+whether it does for you shows on the first real run.
+
+**1. Public repository + GitHub-hosted runners: the default, nothing to set up.** Public repositories
+get unlimited free Actions minutes, so the hourly runs with Workday quick checks cost nothing. If
+Workday blocks the runner, the run notices: after 5 Workday boards in a row answer with a bot
+challenge, its other boards are skipped for that run (`blocked_platform_limit`), so a block costs
+about 5 requests per run instead of 430, and every other platform carries on as usual. The run log
+then says "skipped (platform blocking the runner)", `check` lists the boards as `blocked`, and the
+daily health alert says so. Then switch to option 2. Trade-off: `profiles.yaml` and the `state`
+branch (which companies and postings you follow) are public; the webhook URL and user ids are not,
+they are secrets.
+
+**2. Self-hosted runner: free, and the fix when Workday blocks GitHub.** The same workflow runs on a
+computer of yours that stays on (a desktop, an old laptop, a Raspberry Pi), from your home address,
+which Workday does not block, and its minutes are free on public and private repositories alike.
+
+1. **Settings → Actions → Runners → New self-hosted runner**, pick the machine's OS and run the
+   commands shown there; then install it as a service so it survives reboots (Linux/macOS:
+   `sudo ./svc.sh install && sudo ./svc.sh start`).
+2. Make Python 3.12 available on it (`actions/setup-python` installs it on most Linux/macOS/Windows
+   machines; otherwise install it yourself).
+3. Add the repository variable **Settings → Secrets and variables → Actions → Variables**
+   `RUNNER_LABEL` = `self-hosted`. Delete the variable to go back to GitHub's runners.
+
+While the machine is off, runs wait for it (and are dropped after a day); the next run catches up,
+since each read reports everything since the previous one. The workflow only runs on its schedule
+and when you start it, never on pull requests, so strangers cannot run code on your machine through
+it; on a public repository still keep *Settings → Actions → General* requiring approval before fork
+pull request workflows run for outside contributors (the strictest option), or make the repository private.
+
+**3. Private repository + GitHub-hosted runners.** Keeps your profiles private, but the Free plan
+includes 2,000 Actions minutes a month (each job rounded up to the minute; check your plan).
+Estimated use as configured: an hourly run is ~1 minute of setup, ~1-2 minutes for the ~480
+non-Workday boards and ~4 minutes of Workday quick checks, and the 1 PM / 8 PM runs take ~10-20
+minutes: roughly **4,000-5,000 minutes a month**, over the limit. To fit: remove `workday` from
+`quick_check` in `config.yaml` and run every 2 hours (`cron: "17 */2 * * *"` in the workflow), about
+1,500-2,000 minutes; Workday then alerts only twice a day. Workday blocking applies as in option 1.
+**Settings → Billing** shows the real figure. (Private + option 2 has no minute limit.)
+
+**4. No GitHub Actions: a scheduled job on your own machine.** The program runs anywhere with Python
+3.12; the state then stays in `state/state.json` on that machine instead of the `state` branch.
+
+```bash
+pip install -r requirements.txt
+```
+
+Put the secrets in a file only you can read (`chmod 600 ~/.job-noti.env`), with lines like
+`export DISCORD_WEBHOOK_URL=...`, then add an hourly entry with `crontab -e`:
+
+```
+17 * * * * cd ~/job-noti && . ~/.job-noti.env && python3 -m jobnoti run >> ~/job-noti.log 2>&1
+```
+
+Pull the repository now and then for updates. On Windows, Task Scheduler does the same.
+
 ## Known limitations
 
-- **Workday may block GitHub's runners.** Its Cloudflare rate-limits per IP and, per
-  job-board-aggregator, challenges most requests from GitHub-hosted runners since 2026-11-16. Blocked
-  boards are reported as `blocked`, never as closed jobs. If `check` shows that, run the workflow on
-  your own machine: **Settings → Actions → Runners → New self-hosted runner** (run it as a service),
-  then add the repository variable `RUNNER_LABEL` = `self-hosted`. On a public repository keep
-  *Require approval for all outside collaborators* on, or make the repository private.
+- **Workday may block GitHub's runners**: see *Running it for free*. Blocked boards are reported as
+  `blocked`, never as closed jobs.
 - **Workday paging stops early:** after 3 consecutive pages (60 postings) all older than 15 days, or
   1 page all already seen (`workday_known_stop_pages`). Its order is newest-first but not strictly (7
   out-of-order steps in 440 sampled Cisco postings), so each tenant also gets a deep read down to the
@@ -236,14 +293,8 @@ method where they differ.
 - Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).
 - GitHub may delay scheduled runs, and disables schedules in public repos after 60 days without
   repository activity (re-enable in the Actions tab).
-- **Actions minutes on a private repository.** GitHub-hosted runners are free without limit on a
-  public repository and on a self-hosted runner, but a private repository on the Free plan gets 2,000
-  minutes a month (each job rounded up to the minute; check your plan). Estimated use: an hourly run
-  is ~1 minute of setup, ~1-2 minutes for the ~480 non-Workday boards and ~4 minutes of Workday quick
-  checks; the 1 PM / 8 PM runs take ~10-20 minutes. That is roughly **4,000-5,000 minutes a month**:
-  over the private limit. To stay under it: keep the repository public, use a self-hosted runner (see
-  above; also the fix for Workday blocking), or remove `workday` from `quick_check` and run every 2
-  hours (`cron: "17 */2 * * *"`), about 1,500-2,000 minutes. **Settings → Billing** shows the real figure.
+- **Actions minutes on a private repository**: about 4,000-5,000 a month as configured, over the
+  Free plan's 2,000; see *Running it for free*, option 3.
 
 ## Tests
 

@@ -86,7 +86,8 @@ def _summary(r, cfg, preview: bool) -> None:
     log("")
     log(f"Boards: {r.boards_ok} read, {r.boards_unchanged} unchanged since last run, {r.boards_seeded} seeded (first run, silent), "
         f"{r.boards_not_due} not due on their schedule, {len(r.boards_deferred)} deferred to next run (out of time), "
-        f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious")
+        f"{len(r.boards_gone)} gone, {len(r.boards_error)} errors, {len(r.boards_suspect)} suspicious"
+        + (f", {r.boards_platform_skipped} skipped (platform blocking the runner)" if r.boards_platform_skipped else ""))
     log(f"Postings: {r.new_postings} new, {r.details_fetched} detail pages fetched, {r.notified} {'previewed' if preview else 'sent'}, "
         f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures, "
         f"{r.detail_queued} detail pages to retry" + (f", {r.posting_errors} postings skipped on errors" if r.posting_errors else ""))

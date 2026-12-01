@@ -224,6 +224,8 @@ platform_workers:           # platforms with a lane of their own (they rate-limi
   workday: 2                # are read this many at a time, and never hold up the other platforms
   eightfold: 1
   workable: 1
+blocked_platform_limit: 5   # this many boards of one platform blocked in a row (bot challenge) = the runner is
+                            # blocked: the platform's other boards are skipped this run (they stay due). 0 = off
 per_host_concurrency: 4     # max requests in flight per host
 host_groups:                # hosts that share one rate limit: max in flight across the whole group
   myworkdayjobs.com: 2

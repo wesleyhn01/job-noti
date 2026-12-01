@@ -36,6 +36,7 @@ DEFAULTS = {
     "schedules": {},
     "workers": 16,
     "platform_workers": {"workday": 2, "eightfold": 1, "workable": 1},
+    "blocked_platform_limit": 5,
     "per_host_concurrency": 4,
     "host_groups": {"myworkdayjobs.com": 2, "eightfold.ai": 1, "workable.com": 1},
     "pacing": {"myworkdayjobs.com": 0.5, "eightfold.ai": 1.5, "workable.com": 3.0},

@@ -17,6 +17,7 @@ being read. Boards on a twice-daily schedule can get a quick first-page check on
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -42,6 +43,11 @@ class QuickSkipped(Exception):
     """A quick check not made: its platform blocked an earlier one this run."""
 
 
+class PlatformSkipped(Exception):
+    """A board not read: its platform blocked several boards in a row this run (e.g. Workday's
+    Cloudflare challenging the runner). Nothing is recorded, so the board stays due."""
+
+
 @dataclass
 class Candidate:
     board: Board
@@ -65,6 +71,7 @@ class RunReport:
     boards_skipped: int = 0
     boards_not_due: int = 0
     boards_deferred: list = field(default_factory=list)
+    boards_platform_skipped: int = 0  # not read: their platform was blocking the runner this run
     boards_quick: int = 0  # first-page checks between scheduled reads
     quick_errors: int = 0
     new_postings: int = 0
@@ -119,13 +126,23 @@ class Runner:
         fetcher = self.fetchers.get(b.ats)
         if fetcher is None:
             return b, FetchError(f"no fetcher for platform '{b.ats}'")
+        if b.ats in self._platform_off:
+            return b, QuickSkipped() if quick else PlatformSkipped()
         if quick and b.ats in self._quick_off:
             return b, QuickSkipped()
         seeded = self.state.is_seeded(b.key) and not self.preview
         known = set(self.state.seen.get(b.key, {})) if seeded else None
         try:
             kw = {"quick": True} if quick else {}
-            return b, fetcher.list_jobs(b.board, cutoff_days=self.cfg["max_age_days"], known=known, **kw)
+            res = fetcher.list_jobs(b.board, cutoff_days=self.cfg["max_age_days"], known=known, **kw)
+            if not quick:
+                with self._blocked_lock:
+                    self._blocked_in_a_row[b.ats] = 0
+            return b, res
+        except Blocked as e:
+            if not quick:
+                self._note_blocked(b)  # here, in the lane's worker, so the lane's next board already sees it
+            return b, e
         except (BoardGone, FetchError) as e:
             return b, e
         except Exception as e:  # a fetcher bug must not stop the other boards
@@ -248,6 +265,9 @@ class Runner:
         self._collected: list = []  # dry run / preview: (members, note), sorted and limited at the end
         self._send_failures_in_a_row = 0
         self._quick_off: set[str] = set()  # platforms whose quick checks are blocked this run
+        self._platform_off: set[str] = set()  # platforms that blocked blocked_platform_limit boards in a row
+        self._blocked_in_a_row: Counter = Counter()
+        self._blocked_lock = threading.Lock()
         self._buffer: list = []  # alerts waiting to go out together (batch_seconds), each already in the outbox
         self._buffer_since = 0.0
         if not dry_run:
@@ -501,6 +521,9 @@ class Runner:
             st.record_error(b.key, "gone", str(res), self.now)
             self.report.boards_gone.append((b, str(res)))
             return []
+        if isinstance(res, PlatformSkipped):
+            self.report.boards_platform_skipped += 1
+            return []
         if isinstance(res, Exception):
             st.record_error(b.key, "blocked" if isinstance(res, Blocked) else "error", str(res), self.now)
             self.report.boards_error.append((b, str(res)))
@@ -539,6 +562,20 @@ class Runner:
         self.report.new_postings += len(new)
 
         return self._screen_all(b, new)
+
+    def _note_blocked(self, b: Board) -> None:
+        """After blocked_platform_limit boards of one platform in a row answer with a bot challenge, the
+        runner's address is blocked, not those boards: skip the rest of the platform this run instead of
+        sending each a request that cannot succeed (and that may prolong the block)."""
+        limit = int(self.cfg.get("blocked_platform_limit") or 0)
+        with self._blocked_lock:
+            self._blocked_in_a_row[b.ats] += 1
+            trip = limit and self._blocked_in_a_row[b.ats] >= limit and b.ats not in self._platform_off
+            if trip:
+                self._platform_off.add(b.ats)
+        if trip:
+            self.log(f"  {b.ats}: {limit} boards in a row blocked the runner: its other boards are skipped this run "
+                     "(see README, Running it for free)")
 
     def _apply_quick(self, b: Board, res) -> list[Candidate]:
         """A first-page check between scheduled reads: new ids on it are announced now. It never counts

@@ -40,7 +40,10 @@ def problems(state, boards, now, cfg) -> list[str]:
         if n >= 3 and failed[ats] * 2 >= n:
             outage.add(ats)
             reason, _ = reasons[ats].most_common(1)[0]
-            lines.append(f"**{ats}**: {failed[ats]} of {n} boards failed this run (most: {reason})")
+            hint = ""
+            if any(w in reason.lower() for w in ("challenge", "blocked")):
+                hint = " — the runner's address is blocked; a self-hosted runner fixes it (README, Running it for free)"
+            lines.append(f"**{ats}**: {failed[ats]} of {n} boards failed this run (most: {reason}){hint}")
 
     days = float(cfg.get("health_board_days") or 3)
     long_failing = []
