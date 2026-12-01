@@ -45,6 +45,11 @@ class Posting:
     final: bool = False
 
 
+def _word_in(part: str, name: str) -> bool:
+    """`part` appears in `name` as whole words: "capital" is in "capital one", "ge" is not in "edge"."""
+    return re.search(rf"(?<!\w){re.escape(part)}(?!\w)", name) is not None
+
+
 def _list(v) -> list:
     if v is None:
         return []
@@ -189,9 +194,9 @@ class Profile:
         if any(rx.search(p.title) for rx in self.title_exclude):
             return "title"
         company = p.company.lower()
-        if self.companies and not any(c in company for c in self.companies):
+        if self.companies and not any(_word_in(c, company) for c in self.companies):
             return "company"
-        if any(c in company for c in self.exclude_companies):
+        if any(_word_in(c, company) for c in self.exclude_companies):
             return "company"
         if self.sectors and not any(s in (p.sector.lower(), p.subsector.lower()) for s in self.sectors):
             return "company"

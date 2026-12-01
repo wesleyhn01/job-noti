@@ -60,9 +60,9 @@ profiles:
 | Setting | What it does |
 |---|---|
 | `name` | shown in the alert footer (required, unique) |
-| `categories` | title categories from `config.yaml`: `Software`, `Cybersecurity`, `IT` (default: all) |
+| `categories` | title categories from `config.yaml`: `Software`, `Cybersecurity`, `IT`, `Data` (data/ML/research scientists, data analysts, analytics, BI) (default: all) |
 | `title_include` / `title_exclude` | regexes; the title must match one / must match none |
-| `companies` / `exclude_companies` | company names (part of the name is enough) |
+| `companies` / `exclude_companies` | company names; whole words of the name are enough (`capital` matches Capital One, `ge` does not match Edgewater) |
 | `sectors` | sector or sub-sector names from `companies.yaml` (e.g. `Financial Services`) |
 | `locations` | any of: a state (`VA`, `Virginia`), `US`, `Remote` (remote anywhere), `Remote US`, a city or country (`Arlington, VA`, `Austin`, `Canada`), or `/regex/` |
 | `exclude_locations` | same kinds; drops those locations (a posting with no location left is dropped) |
@@ -89,7 +89,9 @@ How matching works:
   profile in plain English. `preview` ends with, per profile, how many postings matched and what
   filtered the rest (title, location, salary...), which shows which setting to loosen.
 
-`config.yaml` holds the less-changed settings: the title categories (add your own, e.g. `Data`),
+`config.yaml` holds the less-changed settings: the title categories (add your own; a pattern starting
+with `!` excludes titles from that category only, and `tests/fixtures/titles_labelled.tsv`, ~300
+hand-labelled real titles, is checked against them by the tests),
 global title excludes, the skills list for the requirements line, schedules, and fetch limits.
 `companies.yaml` lists the boards by Sector / Sub-sector (`enabled: false` pauses one); it was
 generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
@@ -117,7 +119,8 @@ Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHO
 path format are converted on the next run). The state remembers every id seen per board;
 an id not seen before is new. The first read of a board seeds it silently. A new posting is sent if
 some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
-seen), and the same company + title + location was not sent in the last 7 days (`dedupe_days`).
+seen), and the same company + title + location was not sent in the last 30 days (`dedupe_days`; reposts
+of the same job under a new id usually come back within 2-4 weeks).
 Several new postings are sent oldest first, honouring Discord's 429 `retry_after`. A message that
 fails is kept in the state's outbox and resent first on the next runs (up to `send_retries` runs,
 until it is older than `max_age_days`, or at once dropped if Discord rejects the message itself);

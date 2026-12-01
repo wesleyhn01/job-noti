@@ -219,7 +219,7 @@ class RunnerTest(unittest.TestCase):
         r, sent, n = self.run_once()
         self.assertEqual(len(n.sent), 2)
 
-    def test_duplicate_company_title_location_within_7_days(self):
+    def test_duplicate_company_title_location_within_30_days(self):
         self.seed()
         self.fetcher.listings["capone"] = [job(1), job(2), job(3)]  # 2 and 3: same title + location
         r, sent, n = self.run_once()
@@ -227,8 +227,11 @@ class RunnerTest(unittest.TestCase):
         self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4)]  # reposted 2 days later
         r, sent, n = self.run_once(now=dates.to_datetime("2026-12-02T20:00:00Z"))
         self.assertEqual(n.sent, [])
-        self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4), job(5, posted="2026-12-09T15:00:00Z")]
-        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-09T20:00:00Z"))
+        self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4), job(5, posted="2026-12-20T15:00:00Z")]
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-20T20:00:00Z"))  # reposted 3 weeks later
+        self.assertEqual(n.sent, [])
+        self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4), job(5), job(6, posted="2027-01-01T15:00:00Z")]
+        r, sent, n = self.run_once(now=dates.to_datetime("2027-01-01T20:00:00Z"))  # 32 days on: a new opening
         self.assertEqual(len(n.sent), 1)
 
     def test_sent_in_posting_date_order(self):

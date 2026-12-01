@@ -15,7 +15,7 @@ DEFAULTS = {
     "timezone": "America/New_York",
     "timezone_label": "ET",
     "max_age_days": 14,
-    "dedupe_days": 7,
+    "dedupe_days": 30,
     "seen_retention_days": 30,
     "detail_retries": 3,
     "send_retries": 24,
@@ -86,7 +86,7 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
     for name, pats in cfg["categories"].items():
         for pat in pats or []:
             try:
-                re.compile(pat, re.I)
+                re.compile(str(pat)[1:] if str(pat).startswith("!") else pat, re.I)
             except re.error as e:
                 raise ConfigError(f"config.yaml: category '{name}' has a bad regex {pat!r}: {e}") from None
     for pat in cfg["title_exclude"] or []:
