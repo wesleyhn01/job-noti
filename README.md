@@ -26,7 +26,8 @@ platform's pay fields when it has them, else from the description.
 1. **Discord webhook:** channel **Settings → Integrations → Webhooks → New Webhook → Copy URL**.
    Your user id: **User Settings → Advanced → Developer Mode**, then right-click yourself → **Copy User ID**.
 2. **GitHub secrets** (repo **Settings → Secrets and variables → Actions**): `DISCORD_WEBHOOK_URL`, and
-   `DISCORD_USER_IDS` (comma-separated ids to ping by default).
+   `DISCORD_USER_IDS` (comma-separated ids to ping by default). Optional: `DISCORD_HEALTH_WEBHOOK_URL`, a
+   second webhook (e.g. a status channel) for the daily health alert; without it that goes to the main one.
 3. **Settings → Actions → General → Workflow permissions:** *Read and write* (state is saved to a `state` branch).
 4. Edit **`profiles.yaml`** (below). In **Actions → Job alerts → Run workflow**, run `test-webhook`
    (one sample alert), then `preview` (what your profiles match right now, nothing sent).
@@ -111,7 +112,9 @@ Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHO
 
 ## How it works
 
-**New postings.** Each job is keyed `ats/board#job_id`. The state remembers every id seen per board;
+**New postings.** Each job is keyed `ats/board#job_id` (on Workday the requisition number, e.g.
+`R1006647-1`, so editing a posting's title or city does not announce it again; ids saved in the older
+path format are converted on the next run). The state remembers every id seen per board;
 an id not seen before is new. The first read of a board seeds it silently. A new posting is sent if
 some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
 seen), and the same company + title + location was not sent in the last 7 days (`dedupe_days`).
@@ -127,8 +130,21 @@ out for good. `posted_at` and `first_seen` (written once) are kept per matched p
 board's ids untouched; ids are forgotten 30 days after they stop appearing in a successful listing,
 so a posting that blinks out is not announced twice. A board answering 404 for at least 3 runs and
 72 hours (`gone_after_runs`, `gone_after_hours`) is then read once a day; an unexpected answer (a
-maintenance page, a changed response) is an error, retried next run, never "gone". A posting that
+maintenance page, a changed response) is an error, retried next run, never "gone". A board whose
+scheduled read failed is retried on the next run rather than at its next scheduled time, except when
+the site blocked the runner (`blocked`), which waits for the next scheduled time. A posting that
 breaks the matching code is logged and skipped; the rest of the run carries on.
+
+**Crash-safe.** The state is saved during the run (every `checkpoint_seconds`, and about 10 s after
+alerts go out), so a run killed by the job timeout or a crash resumes where the last save was: a
+message is written to the outbox before it is sent and removed once Discord takes it, and a posting
+whose detail page is being fetched stays in the retry queue until it is matched. At most the one
+message in flight when the run died can be sent twice. Once the run's time budget is used up, no new
+detail page is requested; those postings wait for the next run.
+
+**Health alert.** At most once a day, and only when something is wrong, one message (pinging nobody)
+lists platforms where most boards failed this run (e.g. Workday blocking the runner), boards failing
+for 3+ days (`health_board_days`), and alerts Discord kept refusing. `health_alert: false` turns it off.
 
 **Schedule.** The workflow runs hourly at :17 (one run at a time). Workday (430 boards), Eightfold
 (22) and Workable (6) rate-limit or block frequent clients, so they are read twice a day: the first run

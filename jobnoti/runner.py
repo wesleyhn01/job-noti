@@ -29,7 +29,7 @@ from .config import Board, mentions_for
 from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
 from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
-from .models import Job, Listing
+from .models import Fetcher, Job, Listing
 from .notify import Notification, NotifyError
 from .places import detect_workplace, split_places
 from .profiles import Posting
@@ -87,8 +87,13 @@ def _norm(s: str) -> str:
 
 class Runner:
     def __init__(self, cfg: dict, boards: list[Board], state: State, http: Http | None = None, log=print, now=None,
-                 preview: bool = False):
+                 preview: bool = False, checkpoint=None):
         self.cfg = cfg
+        # Called to save the state during the run (every checkpoint_seconds, and soon after alerts go
+        # out), so a run killed by a timeout or a crash neither resends what it sent nor loses what it found.
+        self.checkpoint = checkpoint
+        self._last_checkpoint = time.monotonic()
+        self._sent_at_checkpoint = 0
         self.boards = boards
         self.state = state
         self.preview = preview  # no saved state: every board counts as seeded, nothing cached
@@ -175,7 +180,7 @@ class Runner:
         """Boards to read in full this run, and boards that only get a quick first-page check."""
         todo, quick = [], []
         for b in self.boards:
-            last = self.state.boards.get(b.key, {}).get("last_checked")
+            last = self.state.last_read(b.key)
             if self.state.should_skip_gone(b.key, self.now, self.cfg["gone_after_runs"], self.cfg["gone_recheck_days"],
                                            self.cfg["gone_after_hours"]):
                 self.report.boards_skipped += 1
@@ -192,6 +197,31 @@ class Runner:
         quick.sort(key=lambda b: self.state.boards.get(b.key, {}).get("last_quick") or "")
         return todo, quick
 
+    def _migrate_ids(self) -> None:
+        """Re-key job ids saved in an older format (Workday paths -> requisition numbers), so a change of
+        id scheme never announces every posting of a board again."""
+        st, moved = self.state, 0
+        for b in self.boards:
+            f = self.fetchers.get(b.ats)
+            seen = st.seen.get(b.key)
+            if f is None or not seen or type(f).migrate_id is Fetcher.migrate_id:
+                continue
+            renames = {old: new for old in seen if (new := f.migrate_id(old))}
+            if not renames:
+                continue
+            for old, new in renames.items():
+                day = seen.pop(old)
+                seen[new] = max(day, seen.get(new, day))
+                for q in (st.jobs, st.pending):
+                    ok, nk = job_key(b.key, old), job_key(b.key, new)
+                    if ok in q:
+                        q.setdefault(nk, q.pop(ok))
+                if job_key(b.key, new) in st.pending:
+                    st.pending[job_key(b.key, new)]["job"]["id"] = new
+            moved += len(renames)
+        if moved:
+            self.log(f"Migrated {moved} saved job id(s) to the current id format")
+
     def _lane(self, b: Board) -> str:
         return b.ats if b.ats in self._lane_sizes else "*"
 
@@ -203,6 +233,8 @@ class Runner:
         budget = float(self.cfg.get("run_budget_minutes") or 0)
         if budget:
             self.http.deadline = time.monotonic() + budget * 60
+        if not self.preview:
+            self._migrate_ids()
         todo, quick = self._plan(ignore_schedule)
         self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule"
                  + (f", {len(quick)} of them get a quick first-page check" if quick else "")
@@ -266,6 +298,7 @@ class Runner:
                         batch["results"].append(fut.result())
                         if len(batch["results"]) == batch["size"]:  # the board's last detail page is in
                             self._deliver(batch["results"])
+                    self._maybe_checkpoint()
         finally:
             for ex in lanes.values():
                 ex.shutdown(wait=False, cancel_futures=True)
@@ -282,15 +315,37 @@ class Runner:
         return self._sent
 
     def _submit_details(self, cands: list[Candidate], submit, futures: dict) -> None:
-        """One task per posting (details of one board run in parallel within its lane), delivered together."""
+        """One task per posting (details of one board run in parallel within its lane), delivered together.
+        Each posting is registered in the state's `pending` queue until it is matched, so a checkpoint
+        taken meanwhile never holds a posting that is seen but neither alerted nor queued."""
+        if not self.preview and not self._dry_run:
+            for c in cands:
+                self.state.pending.setdefault(c.key, {"board": c.board.key, "job": c.job.to_dict(), "attempts": 0,
+                                                      "queued_at": dates.iso(self.now)})
+        if self.http.deadline is not None and time.monotonic() > self.http.deadline:
+            # Out of time: no new detail requests; those postings wait in `pending` for the next run.
+            self._deliver([(c, BudgetExhausted("run time budget used up") if c.job.needs_detail else None) for c in cands])
+            return
         batch = {"size": len(cands), "results": []}
         for c in cands:
             futures[submit(c.board, self._detail, c)] = ("detail", batch)
 
+    CHECKPOINT_AFTER_SEND_SECONDS = 10
+
+    def _maybe_checkpoint(self) -> None:
+        if not self.checkpoint or self._dry_run:
+            return
+        since = time.monotonic() - self._last_checkpoint
+        sent_since = len(self._sent) > self._sent_at_checkpoint
+        every = float(self.cfg.get("checkpoint_seconds", 60))
+        if since >= every or (sent_since and since >= min(every, self.CHECKPOINT_AFTER_SEND_SECONDS)):
+            self.checkpoint()
+            self._last_checkpoint, self._sent_at_checkpoint = time.monotonic(), len(self._sent)
+
     def _deliver(self, results: list[tuple[Candidate, Exception | None]]) -> None:
         """Match one board's enriched postings and send them (or collect them, in a dry run), oldest first."""
         for c, err in results:
-            if c.job.needs_detail:
+            if c.job.needs_detail and not isinstance(err, BudgetExhausted):
                 self.report.details_fetched += 1
         enriched = [c for c, err in results if self._settle_detail(c, err)]
         notes = [(c, n) for c in enriched if (n := self._safe_finalize(c, self._batch_keys))]
@@ -333,6 +388,10 @@ class Runner:
         """Send (outbox key, note, members [{key, dkey}], posted, previous attempts) items. A message that
         fails is kept in the state's outbox and retried on later runs, whatever its board does next."""
         st = self.state
+        # Written to the outbox before sending, removed once Discord took it: a checkpoint taken at any
+        # point holds every unsent message (a crash resends at most the one in flight).
+        for key, n, members, posted, attempts in items:
+            self._queue(key, n, members, posted, attempts, status="sending")
         for key, n, members, posted, attempts in items:
             if self._send_failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
                 self._queue(key, n, members, posted, attempts)  # not tried: no attempt used
@@ -356,13 +415,14 @@ class Runner:
             for m in members:
                 st.mark_notified(m["dkey"], self.now)
                 st.record_job(m["key"], self.now, status="notified", notified_at=dates.iso(dates.utcnow()))
+            self._maybe_checkpoint()
 
-    def _queue(self, key, n: Notification, members, posted, attempts: int) -> None:
+    def _queue(self, key, n: Notification, members, posted, attempts: int, status: str = "send_retry") -> None:
         prev = self.state.outbox.get(key) or {}
         self.state.outbox[key] = {"note": n.to_dict(), "posted": posted, "members": members, "attempts": attempts,
                                   "queued_at": prev.get("queued_at") or dates.iso(self.now)}
         for m in members:
-            self.state.record_job(m["key"], self.now, status="send_retry")
+            self.state.record_job(m["key"], self.now, status=status)
 
     def _drop_queued(self, key, members, why: str) -> None:
         self.state.outbox.pop(key, None)
@@ -384,7 +444,7 @@ class Runner:
             self.report.boards_gone.append((b, str(res)))
             return []
         if isinstance(res, Exception):
-            st.record_error(b.key, "error", str(res), self.now)
+            st.record_error(b.key, "blocked" if isinstance(res, Blocked) else "error", str(res), self.now)
             self.report.boards_error.append((b, str(res)))
             return []
         listing: Listing = res

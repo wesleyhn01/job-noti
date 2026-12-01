@@ -25,6 +25,20 @@ MAX_PAGES = 500
 NOT_SITES = {"refreshFacet", "events", "wday", "en-US"}
 
 
+_REQ_ID = re.compile(r"_([A-Za-z0-9][A-Za-z0-9.-]{3,})$")
+
+
+def workday_job_id(path: str) -> str:
+    """Job id from an externalPath: the requisition number at its end ("/job/McLean-VA/Full-stack-
+    Engineer-4_R1006647-1" -> "R1006647-1"), which stays the same when the posting's title or location
+    is edited (the path then changes, and a path id would announce the posting again). A path without
+    such an ending (4+ characters with a digit) is its own id."""
+    m = _REQ_ID.search(path.rstrip("/"))
+    if m and any(ch.isdigit() for ch in m.group(1)):
+        return m.group(1)
+    return path
+
+
 def parse_robots(text: str) -> list[str]:
     allow, disallow = [], []
     for line in text.splitlines():
@@ -160,8 +174,8 @@ class Workday(Fetcher):
                         complete = False
                         break
                 if known_stop and known is not None:
-                    paths = [p.get("externalPath") for p in page["jobPostings"]]
-                    known_streak = known_streak + 1 if paths and all(x in known for x in paths) else 0
+                    ids = [workday_job_id(p.get("externalPath") or "") for p in page["jobPostings"]]
+                    known_streak = known_streak + 1 if ids and all(x in known for x in ids) else 0
                     if known_streak >= known_stop:
                         complete = False
                         break
@@ -176,16 +190,24 @@ class Workday(Fetcher):
             raise FetchError("workday: no career site answered the listing request")
         return Listing(list(jobs.values()), complete=complete)
 
+    def migrate_id(self, old: str) -> str | None:
+        """Ids saved before the switch to requisition ids were the whole externalPath."""
+        if old.startswith("/"):
+            new = workday_job_id(old)
+            return new if new != old else None
+        return None
+
     def _add(self, host, site, postings, out):
         today = dates.utcnow().date()
         for p in postings:
             path = p.get("externalPath")
-            if not path or path in out:
+            if not path:
                 continue
-            # Job id = externalPath ("/job/McLean-VA/Full-stack-Engineer-4_R1006647-1"): unique per posting
-            # and location. Editing a title changes it, so an edited posting can be announced again.
-            out[path] = Job(
-                id=path,
+            jid = workday_job_id(path)
+            if jid in out:  # the same requisition on another career site of the tenant
+                continue
+            out[jid] = Job(
+                id=jid,
                 title=(p.get("title") or "").strip(),
                 url=f"https://{host}/en-US/{site}{path}",
                 location=p.get("locationsText") or "",

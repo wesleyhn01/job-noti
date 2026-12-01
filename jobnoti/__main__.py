@@ -17,6 +17,7 @@ import os
 import sys
 import time
 
+from . import health
 from .check import check_boards, format_report
 from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
@@ -52,6 +53,17 @@ def _webhook() -> DiscordWebhook:
     if not url:
         raise NotifyError("DISCORD_WEBHOOK_URL is not set")
     return DiscordWebhook(url)
+
+
+def _health_webhook(main: DiscordWebhook) -> DiscordWebhook:
+    """DISCORD_HEALTH_WEBHOOK_URL (e.g. a status channel) when set and valid, else the alerts webhook."""
+    url = os.environ.get("DISCORD_HEALTH_WEBHOOK_URL", "").strip()
+    if url:
+        try:
+            return DiscordWebhook(url)
+        except NotifyError as e:
+            log(f"DISCORD_HEALTH_WEBHOOK_URL ignored: {e}")
+    return main
 
 
 def _print_notifications(sent, show_payload: bool) -> None:
@@ -118,10 +130,12 @@ def cmd_run(args) -> int:
             log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
             return 2
     state = State.load(args.state)
-    runner = Runner(cfg, boards, state, log=log)
+    runner = Runner(cfg, boards, state, log=log, checkpoint=None if args.dry_run else (lambda: state.save(args.state)))
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
     if state.outbox or state.pending:
         log(f"Queued for the next run: {len(state.outbox)} message(s) to resend, {len(state.pending)} detail page(s) to retry")
+    if not args.dry_run:
+        health.maybe_send(state, boards, runner.now, cfg, _health_webhook(notifier), log=log)
     if args.dry_run:
         log(f"\n===== DRY RUN: {len(sent)} notification(s) would be sent (state not saved) =====")
         _print_notifications(sent, args.show_payload)

@@ -76,6 +76,10 @@ class Fetcher:
         read); fetchers whose listing is sorted newest-first stop paging once they reach those."""
         raise NotImplementedError
 
+    def migrate_id(self, old: str) -> str | None:
+        """New id for a job id saved in an older format (None: unchanged). See Workday."""
+        return None
+
     def detail(self, board: str, job: Job) -> Job:
         """Fill description/posted_at/salary for one job. Default: nothing to add."""
         return job

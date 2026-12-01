@@ -74,6 +74,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_USER_IDS: ${{ secrets.DISCORD_USER_IDS }}
+          DISCORD_HEALTH_WEBHOOK_URL: ${{ secrets.DISCORD_HEALTH_WEBHOOK_URL }} # optional: health alerts elsewhere
           # A profile with `mention: ['$NAME']` reads the secret NAME: add one line per name, e.g.
           # DISCORD_USER_IDS_SWE: ${{ secrets.DISCORD_USER_IDS_SWE }}
         run: |

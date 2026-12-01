@@ -123,7 +123,9 @@ class DiscordWebhook:
         self._next_ok = 0.0
 
     def send(self, n: Notification) -> None:
-        body = payload(n)
+        self.send_payload(payload(n))
+
+    def send_payload(self, body: dict) -> None:
         for attempt in range(self.max_tries):
             wait = self._next_ok - time.monotonic()
             if wait > 0:

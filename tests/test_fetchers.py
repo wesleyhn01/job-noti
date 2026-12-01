@@ -209,7 +209,8 @@ class WorkdayTest(unittest.TestCase):
         self.assertTrue(listing.complete)
         jobs = {j.title: j for j in listing.jobs}
         fs = jobs["Full-stack Engineer 4, Shopping Tech (Remote - Eligible)"]
-        self.assertEqual(fs.id, "/job/McLean-VA/Full-stack-Engineer-4--Shopping-Tech--Remote---Eligible-_R1006647-1")
+        self.assertEqual(fs.id, "R1006647-1")  # the requisition number: stable when the title or city is edited
+        self.assertEqual(fs.extra["path"], "/job/McLean-VA/Full-stack-Engineer-4--Shopping-Tech--Remote---Eligible-_R1006647-1")
         self.assertTrue(fs.needs_detail)
         wd.detail("capitalone.wd12.myworkdayjobs.com", fs)
         self.assertEqual(fs.posted_at, "2026-11-30")  # detail startDate: a bare date
@@ -257,6 +258,16 @@ class WorkdayTest(unittest.TestCase):
         f2, _ = fetchers([("GET", r"robots\.txt", "User-agent: *\nAllow: /Site/"), ("POST", r"/jobs$", [page(0)])],
                          workday_known_stop_pages=0)
         self.assertTrue(f2["workday"].supports_quick)
+
+    def test_job_ids(self):
+        from jobnoti.ats.workday import workday_job_id
+        self.assertEqual(workday_job_id("/job/Houston-TX/Senior-Data-Analyst---Global-Payment-Network_R1003241-1"), "R1003241-1")
+        self.assertEqual(workday_job_id("/job/Remote-USA/Senior-Engineer_JR-0012345"), "JR-0012345")
+        self.assertEqual(workday_job_id("/job/X/SE_0"), "/job/X/SE_0")  # too short to be a requisition number
+        self.assertEqual(workday_job_id("/job/Austin/Engineer_Lead"), "/job/Austin/Engineer_Lead")  # no digit
+        wd = make_fetchers(None, DEFAULTS)["workday"]
+        self.assertEqual(wd.migrate_id("/job/McLean-VA/Full-stack-Engineer-4_R1006647-1"), "R1006647-1")
+        self.assertIsNone(wd.migrate_id("R1006647-1"))  # already migrated
 
     def test_unknown_tenant_is_gone(self):
         f, _ = fetchers([("GET", r"robots\.txt", (500, "error"))])

@@ -1,6 +1,8 @@
 """New-posting detection and delivery: seeding, diffing, errors, unchanged (304) listings, age cutoff,
 profiles, dedupe, combined locations, ordering, send failures."""
 import copy
+import json
+import time
 from datetime import timedelta
 import os
 import tempfile
@@ -130,6 +132,15 @@ class RunnerTest(unittest.TestCase):
         self.fetcher.listings["capone"] = [job(1), job(2)]
         r, sent, n = self.run_once(now=dates.to_datetime("2027-01-10T20:00:00Z"))
         self.assertEqual(n.sent, [])
+
+    def test_blocked_listing_is_recorded_as_blocked(self):
+        from jobnoti.http import Blocked
+        self.seed()
+        self.fetcher.listings["capone"] = Blocked("Cloudflare challenge (HTTP 403)")
+        self.fetcher.listings["acme"] = FetchError("HTTP 503")
+        self.run_once()
+        self.assertEqual(self.state.boards["fake/capone"]["status"], "blocked")
+        self.assertEqual(self.state.boards["fake/acme"]["status"], "error")
 
     def test_gone_boards_back_off(self):
         self.fetcher.listings = {"capone": BoardGone("HTTP 404"), "acme": [job(9)]}
@@ -477,6 +488,101 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r.report.quick_errors, 1)
         self.assertEqual({b["status"] for b in self.state.boards.values()}, {"ok"})
         self.assertEqual(r.report.boards_error, [])
+
+    class Killed(BaseException):
+        """The job being killed (timeout, crash): nothing in the runner may catch it."""
+
+    def run_with_checkpoints(self, notifier, now=NOW):
+        snapshots = []
+        cfg = {**self.cfg, "checkpoint_seconds": 0}
+        r = Runner(cfg, self.boards, self.state, http=Http(), log=lambda m: None, now=now,
+                   checkpoint=lambda: snapshots.append(json.dumps(self.state.to_dict())))
+        r.fetchers = {"fake": self.fetcher}
+        try:
+            r.run(notifier=notifier)
+        except self.Killed:
+            pass
+        return snapshots
+
+    def test_killed_during_detail_fetch_resumes_from_checkpoint(self):
+        self.seed(capone=[job(1, needs_detail=True)])
+        working = self.fetcher.detail
+
+        def dies(board, j):
+            raise self.Killed()
+        self.fetcher.detail = dies
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, "Data Engineer", needs_detail=True)]
+        snapshots = self.run_with_checkpoints(Sink())
+        self.assertTrue(snapshots)
+        self.state = State(json.loads(snapshots[-1]))  # what the workflow saves after the kill
+        self.assertIn("2", self.state.seen["fake/capone"])  # seen, but kept as pending: not lost
+        self.assertIn("fake/capone#2", self.state.pending)
+        self.fetcher.detail = working
+        r, sent, n = self.run_once(now=NOW + timedelta(hours=1))
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
+        self.assertEqual(self.state.pending, {})
+
+    def test_killed_between_sends_resumes_without_resending(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer", posted="2026-11-30T12:00:00Z"),
+                                           job(3, "SRE", posted="2026-11-30T13:00:00Z"),
+                                           job(4, "Network Engineer", posted="2026-11-30T14:00:00Z")]
+        test = self
+
+        class DiesOnSecond(Sink):
+            def send(self, n):
+                if len(self.sent) == 1:
+                    raise test.Killed()
+                super().send(n)
+        first = DiesOnSecond()
+        snapshots = self.run_with_checkpoints(first)
+        self.assertEqual([x.title for x in first.sent], ["Data Engineer"])
+        self.state = State(json.loads(snapshots[-1]))
+        self.assertEqual(sorted(e["note"]["title"] for e in self.state.outbox.values()), ["Network Engineer", "SRE"])
+        r, sent, n = self.run_once(now=NOW + timedelta(hours=1))
+        self.assertEqual([x.title for x in n.sent], ["SRE", "Network Engineer"])  # Data Engineer not sent again
+
+    def test_out_of_time_postings_wait_without_a_request(self):
+        self.seed(capone=[job(1, needs_detail=True)])
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True), job(3, "SRE")]
+        cfg = dict(self.cfg)
+        r = Runner(cfg, self.boards, self.state, http=Http(), log=lambda m: None, now=NOW)
+        r.fetchers = {"fake": self.fetcher}
+        real_list = r._list
+
+        def list_then_expire(b, quick=False):
+            res = real_list(b, quick)
+            r.http.deadline = time.monotonic() - 1  # time runs out once the listings are in
+            return res
+        r._list = list_then_expire
+        sink = Sink()
+        r.run(notifier=sink)
+        self.assertEqual(self.fetcher.detail_calls, [])
+        self.assertEqual([x.title for x in sink.sent], ["SRE"])  # needed no detail page
+        self.assertEqual(self.state.pending["fake/capone#2"]["attempts"], 0)
+
+    def test_saved_workday_paths_migrate_without_announcing_again(self):
+        from jobnoti.ats.workday import Workday
+
+        class FakeWorkday(FakeFetcher):
+            migrate_id = Workday.migrate_id
+        wd = FakeWorkday()
+        old1, old2 = "/job/McLean-VA/Software-Engineer_R100001-1", "/job/Reston-VA/Data-Engineer_R100002-1"
+        self.boards = [Board("Capital One", "workday", "cap")]
+        self.state.mark_seen("workday/cap", [old1, old2], NOW)
+        self.state.board("workday/cap").update(seeded_at="2026-11-01T00:00:00Z", status="ok")
+        self.state.record_job(f"workday/cap#{old2}", NOW, title="Data Engineer")
+        first_seen = self.state.jobs[f"workday/cap#{old2}"]["first_seen"]
+        # the title of R100001 was edited since: a path id would have made it new
+        wd.listings = {"cap": [job("R100001-1", "Senior Software Engineer"), job("R100002-1", "Data Engineer"),
+                               job("R100003-1", "SRE")]}
+        r = Runner(dict(self.cfg), self.boards, self.state, http=Http(), log=lambda m: None, now=NOW)
+        r.fetchers = {"workday": wd}
+        sink = Sink()
+        r.run(notifier=sink)
+        self.assertEqual([x.title for x in sink.sent], ["SRE"])
+        self.assertEqual(set(self.state.seen["workday/cap"]), {"R100001-1", "R100002-1", "R100003-1"})
+        self.assertEqual(self.state.jobs["workday/cap#R100002-1"]["first_seen"], first_seen)
 
     def test_preview_without_state(self):
         self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],

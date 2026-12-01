@@ -117,6 +117,18 @@ class RunnerScheduleTest(unittest.TestCase):
         r.run(dry_run=True, ignore_schedule=True)
         self.assertEqual(wd.calls, ["cap"])
 
+    def test_failed_read_is_retried_next_run_but_blocked_waits_for_the_slot(self):
+        s = Scheduler(CFG)
+        b = Board("Cap", "workday", "cap")
+        st = State({"boards": {"workday/cap": {"status": "error", "last_checked": "2026-12-01T18:17:00Z",
+                                                "last_ok": "2026-12-01T01:17:00Z", "seeded_at": "x"}}})
+        self.assertTrue(s.is_due(b, st.last_read("workday/cap"), T("2026-12-01T19:17:00Z")))  # 2 PM ET: retried
+        st.boards["workday/cap"]["status"] = "blocked"
+        self.assertFalse(s.is_due(b, st.last_read("workday/cap"), T("2026-12-01T19:17:00Z")))  # waits for 8 PM
+        st.boards["workday/cap"]["status"] = "error"
+        del st.boards["workday/cap"]["last_ok"]  # never read successfully: due every run
+        self.assertTrue(s.is_due(b, st.last_read("workday/cap"), T("2026-12-01T19:17:00Z")))
+
     def test_out_of_time_board_stays_due(self):
         wd = ScriptedFetcher({"cap": BudgetExhausted("run time budget used up")})
         state = State({"boards": {"workday/cap": {"last_checked": "2026-11-30T22:17:00Z", "seeded_at": "x"}}})

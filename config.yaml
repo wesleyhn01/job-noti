@@ -8,6 +8,14 @@
 mention_user_ids: []
 combine_locations: true   # one message per role: the same company + title in several cities is combined
 
+# Health alert: at most once per health_alert_hours, and only when something is wrong, one message
+# lists platforms where most boards failed this run (e.g. Workday blocking the runner), boards failing
+# for health_board_days or more, and alerts Discord kept refusing. It pings nobody. It goes to the
+# DISCORD_HEALTH_WEBHOOK_URL secret if set (e.g. a #job-noti-status channel), else to the main webhook.
+health_alert: true
+health_board_days: 3
+health_alert_hours: 24
+
 # --- Display ----------------------------------------------------------------------------------
 timezone: America/New_York
 timezone_label: ET
@@ -180,6 +188,7 @@ pacing:                     # minimum seconds between requests to a group (stay 
   workable.com: 3
 request_timeout: 30
 run_budget_minutes: 45      # stop starting new requests after this (GitHub job timeout is 55)
+checkpoint_seconds: 60      # save the state this often during a run (and ~10 s after alerts go out)
 gone_after_runs: 3          # a board answering 404 this many runs in a row...
 gone_after_hours: 72        # ...and for at least this long (a 3-hour outage is not a closed board)...
 gone_recheck_days: 1        # ...is then read only once this many days
