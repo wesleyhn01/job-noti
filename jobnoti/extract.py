@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .textutil import content_blocks, html_blocks, qualification_text
+from .textutil import content_blocks, drop_preferred, html_blocks, qualification_text
 
 # --- salary ------------------------------------------------------------------------------------
 
@@ -162,10 +162,13 @@ WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "sev
 _N = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)"
 YEARS_RE = re.compile(
     rf"(?:(?P<min>at least|minimum(?: of)?|min\.?|over|more than)\s+)?\(?{_N.replace('(', '(?P<a>', 1)}\)?\s*(?P<plus>\+|plus)?"
-    rf"(?:\s*(?:-|–|—|to)\s*{_N.replace('(', '(?P<b>', 1)}\s*\+?)?\s*(?:\(\d+\)\s*)?(?P<more>or more\s+)?(?:full[- ]time\s+)?years?",
+    rf"(?:\s*(?:-|–|—|to)\s*{_N.replace('(', '(?P<b>', 1)}\s*\+?)?\s*(?:\(\d+\)\s*)?(?P<more>or more\s+)?(?:full[- ]time\s+)?(?:years?|yrs?)\b",
     re.I,
 )
 EXPERIENCE_NEAR = re.compile(r"experience|exp\b|working|professional|industry|background|track record", re.I)
+# A sentence saying the years are wanted, not required ("5+ years preferred", "ideally 3 years").
+PREFERRED_NEAR = re.compile(r"\bprefer|nice[- ]to[- ]have|\bbonus\b|\bideal(ly)?\b|\bdesir(ed|able)\b|\b(is )?a plus\b", re.I)
+_SENTENCE_END = re.compile(r"[.;\n](?:\s|$)")
 
 
 def _num(s: str | None) -> int | None:
@@ -175,8 +178,20 @@ def _num(s: str | None) -> int | None:
     return int(s) if s.isdigit() else WORD_NUM.get(s)
 
 
+def _sentence(text: str, start: int, end: int) -> tuple[int, int]:
+    """Bounds of the sentence around text[start:end] ('.', ';' or a line break end one)."""
+    s = 0
+    for m in _SENTENCE_END.finditer(text, 0, start):
+        s = m.end()
+    m = _SENTENCE_END.search(text, end)
+    return s, (m.start() if m else len(text))
+
+
 def years_required(text: str) -> tuple[int, int | None] | None:
-    """First 'N+ years' / 'N-M years' of experience: (N, M or None)."""
+    """Years of experience required: (N, M or None) from 'N+ years' / 'N-M years'.
+    Years in a sentence that calls them preferred are skipped. The first required figure wins, except
+    that alternatives in one sentence ('4 years, or a Master's and 2 years') count as their lowest."""
+    found = []  # (sentence start, match start, match end, (a, b))
     for m in YEARS_RE.finditer(text):
         after = text[m.end() : m.end() + 70]
         before = text[max(0, m.start() - 40) : m.start()]
@@ -187,8 +202,18 @@ def years_required(text: str) -> tuple[int, int | None] | None:
         a, b = _num(m.group("a")), _num(m.group("b"))
         if a is None or a > 30 or a == 0:
             continue
-        return (a, b) if b and a < b <= 40 else (a, None)
-    return None
+        s, e = _sentence(text, m.start(), m.end())
+        if PREFERRED_NEAR.search(text[s:e]):
+            continue
+        found.append((s, m.start(), m.end(), (a, b) if b and a < b <= 40 else (a, None)))
+    if not found:
+        return None
+    first = found[0]
+    best = first[3]
+    for s, start, _, yrs in found[1:]:
+        if s == first[0] and re.search(r"\bor\b", text[first[2] : start], re.I) and yrs[0] < best[0]:
+            best = yrs
+    return best
 
 
 DEGREE_LEVELS = [
@@ -301,8 +326,12 @@ def requirements(description_html: str | None, skills: SkillMatcher, max_skills:
     full = "\n".join(b.text for b in blocks)
     quals = qualification_text(blocks)
     primary = quals or full
+    # Years come from the required part only: "Preferred: 7+ years" must not fail a max_years profile.
+    required = drop_preferred(blocks)
+    req_quals = qualification_text(required)
+    req_full = "\n".join(b.text for b in required)
     return Requirements(
-        years=years_required(primary) or (years_required(full) if quals else None),
+        years=years_required(req_quals or req_full) or (years_required(req_full) if req_quals else None),
         degree=degree(primary) or (degree(full) if quals else None),
         skills=skills.find(full, max_skills),
         clearance=clearance(full),

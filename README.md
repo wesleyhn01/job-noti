@@ -10,7 +10,7 @@ Capital One
 Builds and maintains cloud-based payment APIs for the card platform.
 Requirements: 3+ yrs · Python, AWS · BS in CS · Secret clearance
 Salary: $120k–$150k/yr                                  <- omitted when the posting shows none
-Posted: Nov 28, 2026 9:14 AM ET · 2 days ago
+Posted: Nov 28, 2026 9:14 AM · 2 days ago             <- in each reader's time zone, kept current
 Also in: Plano, TX · New York, NY                       <- same role in other cities, linked
 McLean, VA · Hybrid · Virginia SWE + Tech 115K+         <- footer: location · workplace · profiles
 @you @friend                                            <- the matching profiles' mentions
@@ -125,8 +125,10 @@ out for good. `posted_at` and `first_seen` (written once) are kept per matched p
 
 **Errors never close jobs.** A failed fetch, a bot challenge or a sudden empty listing leaves the
 board's ids untouched; ids are forgotten 30 days after they stop appearing in a successful listing,
-so a posting that blinks out is not announced twice. A board answering 404 three runs in a row is
-retried weekly.
+so a posting that blinks out is not announced twice. A board answering 404 for at least 3 runs and
+72 hours (`gone_after_runs`, `gone_after_hours`) is then read once a day; an unexpected answer (a
+maintenance page, a changed response) is an error, retried next run, never "gone". A posting that
+breaks the matching code is logged and skipped; the rest of the run carries on.
 
 **Schedule.** The workflow runs hourly at :17 (one run at a time). Workday (430 boards), Eightfold
 (22) and Workable (6) rate-limit or block frequent clients, so they are read twice a day: the first run

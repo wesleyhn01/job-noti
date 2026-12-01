@@ -1,6 +1,7 @@
 """New-posting detection and delivery: seeding, diffing, errors, unchanged (304) listings, age cutoff,
 profiles, dedupe, combined locations, ordering, send failures."""
 import copy
+from datetime import timedelta
 import os
 import tempfile
 import unittest
@@ -132,12 +133,26 @@ class RunnerTest(unittest.TestCase):
 
     def test_gone_boards_back_off(self):
         self.fetcher.listings = {"capone": BoardGone("HTTP 404"), "acme": [job(9)]}
-        for _ in range(3):
-            self.run_once()
-        r, sent, n = self.run_once()
+        hour = lambda h: NOW + timedelta(hours=h)  # noqa: E731
+        for h in range(4):  # a 4-hour outage: 4 misses in a row, but too short to give up on the board
+            r, sent, n = self.run_once(now=hour(h))
+            self.assertEqual(r.report.boards_skipped, 0)
+        self.run_once(now=hour(72))  # still 404 three days on: now gone
+        r, sent, n = self.run_once(now=hour(73))
         self.assertEqual(r.report.boards_skipped, 1)
-        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-08T20:00:00Z"))
+        r, sent, n = self.run_once(now=hour(97))  # rechecked daily
         self.assertEqual(r.report.boards_skipped, 0)
+
+    def test_board_that_answers_again_is_not_gone(self):
+        self.fetcher.listings = {"capone": BoardGone("HTTP 404"), "acme": [job(9)]}
+        self.run_once()
+        self.fetcher.listings["capone"] = [job(1)]
+        self.run_once(now=NOW + timedelta(hours=1))
+        self.assertNotIn("gone_since", self.state.boards["fake/capone"])
+        self.fetcher.listings["capone"] = BoardGone("HTTP 404")
+        for h in (2, 3, 4, 74):
+            self.run_once(now=NOW + timedelta(hours=h))
+        self.assertEqual(self.state.boards["fake/capone"]["gone_since"], "2026-11-30T22:00:00Z")  # the new streak
 
     def test_old_postings_skipped_and_fallback_to_first_seen(self):
         self.seed()
@@ -344,6 +359,46 @@ class RunnerTest(unittest.TestCase):
         self.fetcher.detail = working
         r, sent, n = self.run_once()
         self.assertEqual([x.salary for x in n.sent], ["$120k–$150k/yr"])
+
+    def test_exact_and_date_only_posting_times(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "SRE", posted="2026-11-29")]
+        r, sent, n = self.run_once()
+        by = {x.title: x for x in n.sent}
+        self.assertTrue(by["Data Engineer"].posted_exact)
+        self.assertFalse(by["SRE"].posted_exact)
+
+    def test_one_bad_posting_does_not_stop_the_run(self):
+        from unittest import mock
+        import jobnoti.runner as runner_mod
+        real_summarize, real_detect = runner_mod.summarize, runner_mod.detect_workplace
+
+        def summarize(html, company, limit):
+            if html and "BOOM" in html:
+                raise ValueError("odd description")
+            return real_summarize(html, company, limit)
+
+        def detect(title, location, text=""):
+            if location == "BOOM":
+                raise KeyError("odd location")
+            return real_detect(title, location, text)
+
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer", description_html="<p>BOOM</p>"),
+                                           job(3, "SRE", loc="BOOM"), job(4, "Network Engineer")]
+        with mock.patch.object(runner_mod, "summarize", summarize), mock.patch.object(runner_mod, "detect_workplace", detect):
+            r, sent, n = self.run_once()
+        self.assertEqual([x.title for x in n.sent], ["Network Engineer"])
+        self.assertEqual(r.report.posting_errors, 2)
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "error")
+
+    def test_unreadable_queue_entries_are_dropped(self):
+        self.seed()
+        self.state.outbox["fake/capone#7"] = {"note": {"bogus": 1}, "members": []}
+        self.state.pending["fake/capone#8"] = {"board": "fake/capone", "job": {"no": "id"}}
+        r, sent, n = self.run_once()
+        self.assertEqual((self.state.outbox, self.state.pending), ({}, {}))
+        self.assertEqual(r.report.posting_errors, 2)
 
     def test_preview_without_state(self):
         self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],

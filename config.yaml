@@ -171,8 +171,9 @@ pacing:                     # minimum seconds between requests to a group (stay 
   workable.com: 3
 request_timeout: 30
 run_budget_minutes: 45      # stop starting new requests after this (GitHub job timeout is 55)
-gone_after_runs: 3          # a board answering 404 this many runs in a row is retried only weekly
-gone_recheck_days: 7
+gone_after_runs: 3          # a board answering 404 this many runs in a row...
+gone_after_hours: 72        # ...and for at least this long (a 3-hour outage is not a closed board)...
+gone_recheck_days: 1        # ...is then read only once this many days
 # Workday lists postings newest-first, but not strictly (a sample of Cisco's listing had 7 out-of-order
 # steps in 440 postings). N > 0 = stop paging a site after N consecutive pages (20 postings each) whose
 # postings are all older than max_age_days + 1. 0 = read every page: ~9,300 requests per poll for the

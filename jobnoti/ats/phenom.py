@@ -3,7 +3,7 @@
 Listing: POST https://{host}/widgets with ddoKey "refineSearch", paged by from/size (100).
 The listing has only a teaser; the job page (https://{host}/us/en/job/{jobSeqNo}) carries a schema.org
 JobPosting JSON-LD block with the full description and datePosted, used for matching postings only.
-A site without the refineSearch widget is not (or no longer) a Phenom site: reported as gone.
+A site without the refineSearch widget is reported as an error (it may have left Phenom, or be down).
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import json
 from urllib.parse import quote
 
 from .. import dates
-from ..http import BoardGone, json_of
+from ..http import BoardGone, FetchError, json_of
 from ..models import Fetcher, Job, Listing
 from .common import apply_jsonld, find_job_posting
 
@@ -46,7 +46,9 @@ class Phenom(Fetcher):
             data = json_of(resp)
             rs = (data or {}).get("refineSearch") if isinstance(data, dict) else None
             if not rs or not isinstance(rs.get("data"), dict):
-                raise BoardGone("phenom: no refineSearch widget (not a Phenom site)")
+                # A throttle or maintenance answer looks the same as a site that left Phenom: an error,
+                # retried next run, never 'gone' (a real 404 above is).
+                raise FetchError("phenom: no refineSearch widget in the answer (not a Phenom site?)")
             total = int(rs.get("totalHits") or 0)
             page = rs["data"].get("jobs") or []
             for p in page:

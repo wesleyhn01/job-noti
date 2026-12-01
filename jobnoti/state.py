@@ -2,7 +2,7 @@
 
 {
   "version": 1,
-  "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, last_checked}},
+  "boards": {"greenhouse/discord": {seeded_at, status, last_ok, last_count, error, fail_streak, gone_streak, gone_since, last_checked}},
   "seen":   {"greenhouse/discord": {"<job id>": "<last seen date>"}},   # every listed id, for new-posting detection
   "jobs":   {"greenhouse/discord#<job id>": {first_seen, posted_at, title, company, location, url, category, status, notified_at}},
   "recent": {"<company|title|location>": "<notified at>"},              # 7-day duplicate window
@@ -83,9 +83,14 @@ class State:
     def is_seeded(self, key: str) -> bool:
         return bool(self.boards.get(key, {}).get("seeded_at"))
 
-    def should_skip_gone(self, key: str, now, gone_after: int = 3, recheck_days: int = 7) -> bool:
+    def should_skip_gone(self, key: str, now, gone_after: int = 3, recheck_days: float = 1, gone_hours: float = 72) -> bool:
+        """A board that has answered 'not found' for at least `gone_after` runs AND `gone_hours` hours is
+        read only every `recheck_days`. Both are needed: with hourly runs, 3 runs is only a 3-hour outage."""
         b = self.boards.get(key) or {}
         if b.get("status") != "gone" or int(b.get("gone_streak") or 0) < gone_after:
+            return False
+        since = dates.to_datetime(b.get("gone_since"))
+        if since is None or now - since < timedelta(hours=gone_hours):
             return False
         last = dates.to_datetime(b.get("last_checked"))
         return bool(last and now - last < timedelta(days=recheck_days))
@@ -97,12 +102,14 @@ class State:
         b["last_checked"] = dates.iso(now)
         if status == "gone":
             b["gone_streak"] = int(b.get("gone_streak") or 0) + 1
+            b.setdefault("gone_since", dates.iso(now))
         else:
             b["fail_streak"] = int(b.get("fail_streak") or 0) + 1
 
     def record_ok(self, key: str, count: int, now, status: str = "ok", note: str = "") -> None:
         b = self.board(key)
         b.update(status=status, last_checked=dates.iso(now), fail_streak=0, gone_streak=0)
+        b.pop("gone_since", None)
         b["error"] = note or None
         if status == "ok":
             b["last_ok"] = dates.iso(now)

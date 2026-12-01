@@ -1,7 +1,7 @@
 """iCIMS hosted career portals. Board = portal subdomain (e.g. `careers-peraton` -> careers-peraton.icims.com).
 
 Listing: GET https://{sub}.icims.com/sitemap.xml - every open posting in one request (job-board-aggregator's
-method). Titles come from the URL slug, which is lossy ('Software Engineer Ii'); the exact title,
+method). Titles come from the URL slug, which is lossy ('Software Engineer II'); the exact title,
 location, date and description come from the posting's JSON-LD, fetched only for matching postings.
 Fallback when a portal has no sitemap: the paged search page (`/jobs/search?ss=1&in_iframe=1&pr=N`,
 open-jobs' card parser).
@@ -22,9 +22,18 @@ JOB_URL = re.compile(r"/jobs/(\d+)/([^/]+)/job")
 MAX_SEARCH_PAGES = 200
 
 
+# Slugs are lowercase: these words are put back in capitals so case-sensitive category patterns
+# (config.yaml's `\bIT\b`) still match. The exact title replaces this after the detail fetch.
+ACRONYMS = {
+    "it", "qa", "sre", "soc", "noc", "aws", "gcp", "sql", "ui", "ux", "api", "ml", "ai", "dba", "etl", "iam",
+    "grc", "isso", "issm", "sdet", "ciso", "hr", "vp", "ii", "iii", "iv", "sr", "jr", "us", "usa", "ts", "sci",
+}
+
+
 def title_from_slug(slug: str) -> str:
-    t = unquote(slug).replace("-", " ")
-    return re.sub(r"\s+", " ", t).strip().title()
+    t = re.sub(r"\s+", " ", unquote(slug).replace("-", " ")).strip()
+    cap = lambda w: re.sub(r"[A-Za-z]", lambda m: m.group().upper(), w, count=1)  # noqa: E731  "(marc)" -> "(Marc)"
+    return " ".join(w.upper() if w.lower() in ACRONYMS else cap(w) for w in t.split(" "))
 
 
 def parse_sitemap(xml_text: str) -> list[Job]:

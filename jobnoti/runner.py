@@ -59,6 +59,7 @@ class RunReport:
     notified: int = 0
     send_failed: int = 0
     detail_queued: int = 0  # detail fetch failed: retried next run
+    posting_errors: int = 0  # postings skipped because processing them raised (a bug or odd data)
     skipped_old: int = 0
     skipped_dup: int = 0
     matched: Counter = field(default_factory=Counter)  # profile -> postings matched
@@ -131,7 +132,11 @@ class Runner:
             if b is None or b.ats not in self.fetchers:
                 continue  # board paused or not selected (--only): kept for a later run
             rec = self.state.jobs.get(key) or {}
-            out.append(Candidate(b, Job.from_dict(e["job"]), key, rec.get("first_seen") or e.get("queued_at")))
+            try:
+                out.append(Candidate(b, Job.from_dict(e["job"]), key, rec.get("first_seen") or e.get("queued_at")))
+            except Exception as err:  # unreadable entry: drop it rather than fail every run
+                self.state.pending.pop(key, None)
+                self._posting_error(key, "queued detail retry", err)
         return out
 
     def _settle_detail(self, c: Candidate, err: Exception | None) -> bool:
@@ -161,7 +166,8 @@ class Runner:
         todo = []
         for b in self.boards:
             last = self.state.boards.get(b.key, {}).get("last_checked")
-            if self.state.should_skip_gone(b.key, self.now, self.cfg["gone_after_runs"], self.cfg["gone_recheck_days"]):
+            if self.state.should_skip_gone(b.key, self.now, self.cfg["gone_after_runs"], self.cfg["gone_recheck_days"],
+                                           self.cfg["gone_after_hours"]):
                 self.report.boards_skipped += 1
             elif not (ignore_schedule or self.preview) and not self.scheduler.is_due(b, last, self.now):
                 self.report.boards_not_due += 1
@@ -177,7 +183,12 @@ class Runner:
             futures = [ex.submit(self._list, b) for b in todo]
             for i, fut in enumerate(as_completed(futures), 1):
                 b, res = fut.result()
-                candidates.extend(self._apply_listing(b, res))
+                try:
+                    candidates.extend(self._apply_listing(b, res))
+                except Exception as e:  # a bug on one board's listing: report it, keep going with the rest
+                    msg = f"internal error: {type(e).__name__}: {str(e)[:200]}"
+                    self.state.record_error(b.key, "error", msg, self.now)
+                    self.report.boards_error.append((b, msg))
                 if i % 100 == 0:
                     self.log(f"  {i}/{len(todo)} boards done ({time.monotonic() - started:.0f}s, {self.http.stats['requests']} requests)")
         self.log(f"Listings done in {time.monotonic() - started:.0f}s ({self.http.stats['requests']} requests): "
@@ -193,7 +204,7 @@ class Runner:
         enriched = [c for c, err in results if self._settle_detail(c, err)]
 
         batch_keys: set[str] = self.state.outbox_dkeys()  # queued messages count as sent for dedupe
-        notes = [(c, n) for c in enriched if (n := self._finalize(c, batch_keys))]
+        notes = [(c, n) for c in enriched if (n := self._safe_finalize(c, batch_keys))]
         groups = self._group(notes)
         groups.sort(key=lambda g: g[1].sort_key)
         if limit is not None:
@@ -219,10 +230,16 @@ class Runner:
             if age is not None and age > self.cfg["max_age_days"]:
                 self._drop_queued(key, e["members"], "too old to send")
                 continue
-            note = Notification.from_dict(e["note"])
-            if e.get("posted"):  # "3 hours ago" was right when it was queued, not now
-                note.posted = dates.format_posted(e["posted"], self.now, self.tz, self.cfg["timezone_label"])
-            items.append((key, note, e["members"], e.get("posted"), int(e.get("attempts") or 0)))
+            try:
+                note = Notification.from_dict(e["note"])
+                if e.get("posted"):  # "3 hours ago" was right when it was queued, not now
+                    note.posted = dates.format_posted(e["posted"], self.now, self.tz, self.cfg["timezone_label"])
+                members = list(e["members"])
+            except Exception as err:  # unreadable entry: drop it rather than fail every run
+                st.outbox.pop(key, None)
+                self._posting_error(key, "queued message", err)
+                continue
+            items.append((key, note, members, e.get("posted"), int(e.get("attempts") or 0)))
         if items:
             self.log(f"Resending {len(items)} message(s) that failed on earlier runs")
         for members, n in groups:
@@ -316,21 +333,35 @@ class Runner:
 
         out = []
         for j in new:
-            cats = self.titles.categories_of(j.title)
-            if not cats:
+            try:
+                c = self._screen(b, j)
+            except Exception as e:  # one odd posting must not stop the run (nor every later run)
+                self._posting_error(job_key(b.key, j.id), "listing", e)
                 continue
-            j.workplace = j.workplace or detect_workplace(j.title, j.location)
-            wanted = self._match(b, j, cats, final=False)
-            if not wanted:
-                continue
-            key = job_key(b.key, j.id)
-            age = dates.age_days(j.posted_at, self.now)
-            if age is not None and age > self.cfg["max_age_days"] + 1:  # listing dates can be coarse: a day of slack
-                self.report.skipped_old += 1
-                continue
-            rec = st.record_job(key, self.now, title=j.title, company=b.company, location=j.location, url=j.url)
-            out.append(Candidate(b, j, key, rec["first_seen"]))
+            if c:
+                out.append(c)
         return out
+
+    def _screen(self, b: Board, j: Job) -> Candidate | None:
+        """Listing-stage checks for one new posting: a Candidate if some profile may want it."""
+        cats = self.titles.categories_of(j.title)
+        if not cats:
+            return None
+        j.workplace = j.workplace or detect_workplace(j.title, j.location)
+        if not self._match(b, j, cats, final=False):
+            return None
+        key = job_key(b.key, j.id)
+        age = dates.age_days(j.posted_at, self.now)
+        if age is not None and age > self.cfg["max_age_days"] + 1:  # listing dates can be coarse: a day of slack
+            self.report.skipped_old += 1
+            return None
+        rec = self.state.record_job(key, self.now, title=j.title, company=b.company, location=j.location, url=j.url)
+        return Candidate(b, j, key, rec["first_seen"])
+
+    def _posting_error(self, key: str, stage: str, e: Exception) -> None:
+        self.report.posting_errors += 1
+        self.log(f"  {key}: skipped, {stage} failed with {type(e).__name__}: {str(e)[:150]}")
+        self.state.record_job(key, self.now, status="error", error=f"{stage}: {type(e).__name__}: {str(e)[:200]}")
 
     def _match(self, b: Board, j: Job, cats: list[str], final: bool, salary=None, reqs=None) -> list:
         post = Posting(company=b.company, sector=b.sector, subsector=b.subsector, title=j.title, categories=set(cats),
@@ -345,6 +376,13 @@ class Runner:
         return matched
 
     # -- per posting -------------------------------------------------------------------------------
+    def _safe_finalize(self, c: Candidate, batch_keys: set[str]) -> Notification | None:
+        try:
+            return self._finalize(c, batch_keys)
+        except Exception as e:
+            self._posting_error(c.key, "matching", e)
+            return None
+
     def _finalize(self, c: Candidate, batch_keys: set[str]) -> Notification | None:
         j, st = c.job, self.state
         cats = self.titles.categories_of(j.title)  # the detail page can carry a better title (iCIMS)
@@ -388,6 +426,7 @@ class Runner:
             location=j.location,
             category=cats[0],
             sort_key=dates.to_datetime(posted).timestamp(),
+            posted_exact=not dates.DATE_ONLY.match(dates.display_value(posted, self.tz)),
             workplace=j.workplace,
             profiles=[p.name for p in matched],
             mentions=mentions_for(matched, self.cfg["mention_user_ids"]),

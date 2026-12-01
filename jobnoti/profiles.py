@@ -207,6 +207,8 @@ class Profile:
         if not p.final:
             return None
         if self.min_salary is not None:
+            if p.salary and p.salary.currency != "USD":
+                return "salary"  # pay in another currency never reaches a USD minimum (no exchange rates guessed)
             annual = p.salary.annual_usd() if p.salary else None
             if annual is None:
                 if self.unknown_salary == "exclude":

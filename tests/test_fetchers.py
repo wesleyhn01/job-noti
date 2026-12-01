@@ -268,9 +268,9 @@ class PhenomTest(unittest.TestCase):
         self.assertIn("Chewy", swe.description_html)  # JSON-LD description
         self.assertEqual(swe.posted_at, "2026-11-02")  # listing date kept over JSON-LD render date
 
-    def test_not_a_phenom_site(self):
+    def test_unexpected_answer_is_an_error_not_gone(self):
         f, _ = fetchers([("POST", r"/widgets", {"something": "else"})])
-        with self.assertRaises(BoardGone):
+        with self.assertRaises(FetchError):
             f["phenom"].list_jobs("example.com")
 
 
@@ -293,6 +293,10 @@ class IcimsTest(unittest.TestCase):
         jobs = ic.list_jobs("careers-peraton").jobs
         self.assertEqual([j.id for j in jobs], ["168627", "174406", "168626"])  # /jobs/intro skipped
         self.assertEqual(jobs[2].title, "Middle East And Africa Intelligence Team Lead (Marc)")  # from the URL slug
+        from jobnoti.ats.icims import title_from_slug
+        self.assertEqual(title_from_slug("sr.-it-help-desk-analyst-ii"), "Sr. IT Help Desk Analyst II")  # IT stays IT
+        self.assertEqual(title_from_slug("c%2B%2B-software-engineer"), "C++ Software Engineer")
+        self.assertEqual(title_from_slug("IT-Specialist"), "IT Specialist")  # capitals already there are kept
         ic.detail("careers-peraton", jobs[0])
         self.assertEqual(jobs[0].title, "Europe / Eurasia Intelligence Team Lead Senior (EERC)")  # exact JSON-LD title
         self.assertEqual(jobs[0].posted_at, "2026-11-20T05:00:00Z")
@@ -318,6 +322,11 @@ class SuccessFactorsTest(unittest.TestCase):
     def test_plain_sitemap_is_gone(self):
         f, _ = fetchers([("GET", r"sitemap\.xml", "<urlset></urlset>")])
         with self.assertRaises(BoardGone):
+            f["successfactors"].list_jobs("example.com")
+
+    def test_maintenance_page_is_an_error_not_gone(self):
+        f, _ = fetchers([("GET", r"sitemap\.xml", "<html><body>We'll be back soon</body></html>")])
+        with self.assertRaises(FetchError):
             f["successfactors"].list_jobs("example.com")
 
 

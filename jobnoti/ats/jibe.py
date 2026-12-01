@@ -1,7 +1,7 @@
 """Jibe / iCIMS Attract career sites (join.atlassian.com, ...). Board = site hostname.
 
 Listing: GET https://{host}/api/jobs?page=N&limit=100 (1-based pages), full description included.
-A host that does not answer with a `jobs` array is not a Jibe site: reported as gone.
+A host that does not answer with a `jobs` array is reported as an error (not a Jibe site, or down).
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from .. import dates
 from ..extract import make_salary
-from ..http import BoardGone, json_of
+from ..http import BoardGone, FetchError, json_of
 from ..models import UNCHANGED, Fetcher, Job, Listing
 
 PAGE = 100
@@ -35,7 +35,7 @@ class Jibe(Fetcher):
                     raise BoardGone(f"jibe: /api/jobs HTTP {resp.status_code}")
                 data = json_of(resp)
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-                raise BoardGone("jibe: /api/jobs has no jobs array (not a Jibe site)")
+                raise FetchError("jibe: /api/jobs has no jobs array (not a Jibe site, or down?)")
             total = int(data.get("totalCount") or 0)
             if page == 1:
                 self.remember_etag(board, keep=len(data["jobs"]) < PAGE)

@@ -123,6 +123,8 @@ class ProfileTest(unittest.TestCase):
         self.assertIsNone(p.reject(post(salary=make_salary(1, 2), final=False)))  # not judged before the detail
         self.assertEqual(profile(min_salary=115000, unknown_salary="exclude").reject(post(salary=None)), "salary")
         self.assertEqual(profile(min_salary=115000, unknown_salary="exclude").reject(post(salary=make_salary(90000, 120000, "EUR"))), "salary")
+        for cur in ("EUR", "CAD", "GBP"):  # never passes, also when unknown pay is kept (the default)
+            self.assertEqual(p.reject(post(salary=make_salary(150000, 200000, cur))), "salary", cur)
         self.assertIsNone(profile(min_salary=115000, salary_basis="max").reject(post(salary=make_salary(60000, 120000))))
         self.assertEqual(profile(min_salary=115000, salary_basis="min").reject(post(salary=make_salary(100000, 130000))), "salary")
 

@@ -35,7 +35,8 @@ DEFAULTS = {
     "request_timeout": 30,
     "run_budget_minutes": 45,
     "gone_after_runs": 3,
-    "gone_recheck_days": 7,
+    "gone_after_hours": 72,
+    "gone_recheck_days": 1,
     "workday_early_stop_pages": 3,
     "eightfold_domains": {},
 }

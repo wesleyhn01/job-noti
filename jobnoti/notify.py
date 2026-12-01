@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import requests
 
@@ -34,6 +35,9 @@ class Notification:
     category: str
     sort_key: float  # posting time, epoch seconds
     workplace: str | None = None
+    # sort_key is an exact time (not a bare date): Discord then shows it in each reader's time zone,
+    # with a relative "x hours ago" that stays current instead of the text frozen at send time.
+    posted_exact: bool = False
     profiles: list[str] = field(default_factory=list)
     mentions: list[str] = field(default_factory=list)
     also: list[tuple[str, str]] = field(default_factory=list)  # (location, url) of the same role elsewhere
@@ -50,7 +54,7 @@ class Notification:
             lines.append(f"**Requirements:** {self.requirements}")
         if self.salary:
             lines.append(f"**Salary:** {self.salary}")
-        lines.append(f"**Posted:** {self.posted}")
+        lines.append(f"**Posted:** {self.posted_markup()}")
         if self.also:
             links = [f"[{loc or 'link'}]({url})" for loc, url in self.also[:8]]
             more = f" +{len(self.also) - 8} more" if len(self.also) > 8 else ""
@@ -59,7 +63,17 @@ class Notification:
              "color": COLORS.get(self.category, 0x6B7280)}
         if self.footer():
             e["footer"] = {"text": self.footer()[:2048]}
+        if self.posted_exact and self.sort_key > 0:
+            e["timestamp"] = datetime.fromtimestamp(self.sort_key, timezone.utc).isoformat()
         return e
+
+    def posted_markup(self) -> str:
+        """Discord timestamp markup for an exact time; the plain text for a bare date (a date sent as
+        midnight UTC would show as the previous evening in US time zones)."""
+        if self.posted_exact and self.sort_key > 0:
+            ts = int(self.sort_key)
+            return f"<t:{ts}:f> · <t:{ts}:R>"
+        return self.posted
 
     def to_dict(self) -> dict:
         d = dict(self.__dict__)

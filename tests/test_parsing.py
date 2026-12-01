@@ -115,11 +115,26 @@ class RequirementsTest(unittest.TestCase):
             "at least five years of industry experience": (5, None),
             "Minimum of 2 years experience in a SOC": (2, None),
             "Requires 8 or more years of related experience": (8, None),
-            "BS with 12+ years of experience or MS with 10 years": (12, None),
+            "BS with 12+ years of experience or MS with 10 years": (10, None),  # alternatives: the lowest bar
             "We have been in business for 25 years and are 3 years old": None,
+            "3+ yrs of experience with Python": (3, None),
+            "Minimum 2 yrs experience": (2, None),
+            "3-5 yrs exp. in Java": (3, 5),
+            "10+ years of industry experience (preferred); 3+ years required": (3, None),
+            "5+ years of experience in software, 2+ years with AWS": (5, None),  # no "or": the first one
+            "Ideally 7+ years of experience leading teams": None,
+            "7+ years of experience is a plus": None,
         }
         for text, want in cases.items():
             self.assertEqual(years_required(text), want, text)
+
+    def test_years_skip_preferred_section(self):
+        skills = SkillMatcher([])
+        html = ("<h3>Basic Qualifications</h3><ul><li>2+ years of experience with Python</li></ul>"
+                "<h3>Preferred Qualifications</h3><ul><li>8+ years of experience with distributed systems</li></ul>")
+        self.assertEqual(requirements(html, skills).years, (2, None))
+        only_preferred = "<h3>Nice to have</h3><ul><li>5+ years of experience in fintech</li></ul><p>Python</p>"
+        self.assertIsNone(requirements(only_preferred, skills).years)
 
     def test_degree(self):
         self.assertEqual(degree("Bachelor's degree in Computer Science or related field"), "BS in CS")

@@ -49,6 +49,13 @@ class NotifyTest(unittest.TestCase):
         ])
         self.assertEqual(e["footer"]["text"], "McLean, VA · Hybrid · Virginia SWE")
 
+    def test_exact_time_uses_discord_timestamps(self):
+        e = note(sort_key=1796481240, posted_exact=True).embed()
+        self.assertIn("**Posted:** <t:1796481240:f> · <t:1796481240:R>", e["description"])
+        self.assertEqual(e["timestamp"], "2026-12-05T14:34:00+00:00")
+        self.assertNotIn("timestamp", note().embed())  # a bare date: plain text, no timestamp
+        self.assertIn("Posted: Nov 28", note(sort_key=1796481240, posted_exact=True).render_text({}))  # preview text
+
     def test_salary_line_omitted_when_missing(self):
         self.assertNotIn("Salary", note(salary=None).embed()["description"])
 
