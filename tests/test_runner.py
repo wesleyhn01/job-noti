@@ -212,7 +212,7 @@ class RunnerTest(unittest.TestCase):
         m = n.sent[0]
         self.assertEqual(m.location, "Plano, TX")  # the earliest is the main one
         self.assertEqual(m.also, [("New York, NY", "https://example.com/jobs/2"), ("McLean, VA", "https://example.com/jobs/4")])
-        self.assertIn("**Also in:** [New York, NY](https://example.com/jobs/2)", m.embed()["description"])
+        self.assertIn("[New York, NY](https://example.com/jobs/2)", {f["name"]: f["value"] for f in m.embed()["fields"]}["🌎 Also in"])
         self.assertTrue(all(self.state.jobs[f"fake/capone#{i}"]["status"] == "notified" for i in (2, 3, 4)))
         self.cfg["combine_locations"] = False
         self.fetcher.listings["acme"] = [job(9), job(10, "SRE", loc="A, NY"), job(11, "SRE", loc="B, NY")]
@@ -439,7 +439,9 @@ class RunnerTest(unittest.TestCase):
         slow = Slow()
         slow.listings = {f"s{i}": [job(i)] for i in range(4)}
         self.boards = [Board(f"Slow {i}", "slow", f"s{i}") for i in range(4)] + self.boards
-        self.cfg.update(workers=1, platform_workers={"slow": 1})
+        # A 0.2 s batch window: the alert must still go out while the slow lane is blocked, which needs the
+        # run to wake on the window's timer, not only when a task finishes.
+        self.cfg.update(workers=1, platform_workers={"slow": 1}, batch_seconds=0.2)
         for b in self.boards:  # seeded, and the slow boards were read longest ago (so come first)
             self.state.board(b.key).update(seeded_at="2026-11-01T00:00:00Z",
                                            last_checked="2026-11-01T00:00:00Z" if b.ats == "slow" else "2026-11-30T19:00:00Z")
@@ -586,6 +588,81 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x.title for x in sink.sent], ["SRE"])
         self.assertEqual(set(self.state.seen["workday/cap"]), {"R100001-1", "R100002-1", "R100003-1"})
         self.assertEqual(self.state.jobs["workday/cap#R100002-1"]["first_seen"], first_seen)
+
+    class BatchSink:
+        """A notifier that, like DiscordWebhook, sends several cards as one message."""
+        def __init__(self, reject_titles=(), down=False):
+            self.messages, self.reject, self.down = [], set(reject_titles), down
+
+        def send_batch(self, notes):
+            if self.down:
+                raise NotifyError("HTTP 503")
+            if any(n.title in self.reject for n in notes):
+                raise NotifyError("HTTP 400 Invalid Form Body", permanent=True)
+            self.messages.append([n.title for n in notes])
+
+        def send(self, n):
+            self.send_batch([n])
+
+    def test_alerts_found_together_go_out_as_one_message(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "SRE", loc="Plano, TX")]
+        self.fetcher.listings["acme"] = [job(9), job(10, "SOC Analyst")]
+        sink = self.BatchSink()
+        self.run_once(sink)  # the run ends within batch_seconds: one flush at the end
+        self.assertEqual(len(sink.messages), 1)
+        self.assertEqual(sorted(sink.messages[0]), ["Data Engineer", "SOC Analyst", "SRE"])
+        self.assertEqual(self.state.outbox, {})
+
+    def test_more_than_ten_cards_split_and_batching_can_be_turned_off(self):
+        self.seed()
+        titles = [f"Software Engineer {i}" for i in range(12)]
+        self.fetcher.listings["capone"] = [job(1)] + [job(i + 100, t, loc=f"City {i}, VA") for i, t in enumerate(titles)]
+        sink = self.BatchSink()
+        self.run_once(sink)
+        self.assertEqual([len(m) for m in sink.messages], [10, 2])
+        # batching off: one message per card
+        self.state, self.cfg["batch_alerts"] = State(), False
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "SRE")]
+        sink = self.BatchSink()
+        self.run_once(sink)
+        self.assertEqual([len(m) for m in sink.messages], [1, 1])
+
+    def test_rejected_batch_is_retried_card_by_card(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "SRE"), job(4, "Network Engineer")]
+        sink = self.BatchSink(reject_titles={"SRE"})
+        r, sent, n = self.run_once(sink)
+        self.assertEqual(sorted(t for m in sink.messages for t in m), ["Data Engineer", "Network Engineer"])
+        self.assertEqual(self.state.jobs["fake/capone#3"]["status"], "send_failed")  # only the bad card is dropped
+        self.assertEqual(self.state.outbox, {})
+
+    def test_failed_batch_is_queued_and_resent_together(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, "Data Engineer"), job(3, "SRE")]
+        self.run_once(self.BatchSink(down=True))
+        self.assertEqual(len(self.state.outbox), 2)
+        sink = self.BatchSink()
+        self.run_once(sink, now=NOW + timedelta(hours=1))
+        self.assertEqual([sorted(m) for m in sink.messages], [["Data Engineer", "SRE"]])
+
+    def test_card_colour_source_and_found_time(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [
+            job(1), job(2, "Data Engineer", description_html=DESC + "<p>Salary: $160,000 - $180,000</p>"),
+            job(3, "SRE", description_html=DESC + "<p>Salary: $120,000 - $130,000</p>"),
+            job(4, "Network Engineer", description_html=DESC + "<p>$40/hr</p>"),
+            job(5, "QA Engineer")]
+        r, sent, n = self.run_once()
+        by = {x.title: x for x in n.sent}
+        self.assertEqual({t: hex(x.color) for t, x in by.items()},
+                         {"Data Engineer": "0x22c55e", "SRE": "0x3b82f6", "Network Engineer": "0xf59e0b", "QA Engineer": "0x6b7280"})
+        self.assertEqual((by["SRE"].source, by["SRE"].found, by["SRE"].layout), ("Fake", "Nov 30, 3:00 PM ET", "fields"))
+        self.cfg["color_by"] = "category"
+        self.fetcher.listings["capone"] = [job(1), job(2), job(3), job(4), job(5), job(6, "SOC Analyst")]
+        r, sent, n = self.run_once(now=NOW + timedelta(hours=1))
+        self.assertIsNone(n.sent[0].color)
 
     def test_preview_without_state(self):
         self.fetcher.listings = {"capone": [job(1), job(2, "Data Engineer", posted="2026-11-29T10:00:00Z"), job(3, posted=None)],

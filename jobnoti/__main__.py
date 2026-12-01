@@ -11,13 +11,14 @@
 from __future__ import annotations
 
 import argparse
+from zoneinfo import ZoneInfo
 import fnmatch
 import json
 import os
 import sys
 import time
 
-from . import health
+from . import dates, health
 from .check import check_boards, format_report
 from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
@@ -48,11 +49,11 @@ def _load(args, profiles_filter: str | None = None):
     return cfg, _select(load_companies(args.companies), getattr(args, "only", None))
 
 
-def _webhook() -> DiscordWebhook:
+def _webhook(cfg: dict | None = None) -> DiscordWebhook:
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
         raise NotifyError("DISCORD_WEBHOOK_URL is not set")
-    return DiscordWebhook(url)
+    return DiscordWebhook(url, buttons=bool((cfg or {}).get("apply_button", True)))
 
 
 def _health_webhook(main: DiscordWebhook) -> DiscordWebhook:
@@ -125,7 +126,7 @@ def cmd_run(args) -> int:
     notifier = None
     if not args.dry_run:
         try:
-            notifier = _webhook()
+            notifier = _webhook(cfg)
         except NotifyError as e:
             log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
             return 2
@@ -148,15 +149,22 @@ def cmd_run(args) -> int:
 def cmd_test_webhook(args) -> int:
     cfg = load_config(args.config, args.profiles)
     try:
-        hook = _webhook()
-        hook.send(Notification(
-            title="Test alert from job-noti", url="https://github.com", company="job-noti",
-            summary="If you can read this, the webhook works. Real alerts look like this one.",
-            requirements="3+ yrs · Python, AWS · BS in CS", salary="$120k–$150k/yr",
-            posted="just now", location="McLean, VA", category="Software", sort_key=time.time(), posted_exact=True,
-            workplace="hybrid",
-            profiles=[p.name for p in cfg["profiles"]], mentions=mentions_for(cfg["profiles"], cfg["mention_user_ids"]),
-        ))
+        hook = _webhook(cfg)
+        now = time.time()
+        sample = dict(company="job-noti", requirements="3+ yrs · Python, AWS · BS in CS", posted="just now",
+                      location="McLean, VA", category="Software", sort_key=now, posted_exact=True, workplace="hybrid",
+                      layout=cfg["alert_layout"], source="Greenhouse",
+                      found=dates.format_short(dates.iso(dates.utcnow()), ZoneInfo(cfg["timezone"]), cfg["timezone_label"]),
+                      profiles=[p.name for p in cfg["profiles"]], mentions=mentions_for(cfg["profiles"], cfg["mention_user_ids"]))
+        colors = {s["min"]: s["color"] for s in cfg["salary_colors"]}
+        hook.send_batch([
+            Notification(title="Test alert from job-noti", url="https://github.com", salary="$160k–$180k/yr",
+                         summary="If you can read this, the webhook works. Real alerts look like this one.",
+                         color=colors.get(150000) if cfg["color_by"] == "salary" else None, **sample),
+            Notification(title="Second test card (alerts found together share one message)", url="https://github.com",
+                         salary=None, summary="No pay listed: a grey card.",
+                         color=0x6B7280 if cfg["color_by"] == "salary" else None, **sample),
+        ])
     except NotifyError as e:
         log(str(e))
         return 2

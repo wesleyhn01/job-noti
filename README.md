@@ -1,20 +1,29 @@
 # job-noti
 
-Watches 911 company job boards, finds **new** postings, and sends **one Discord message per posting**
-to your webhook, filtered by **profiles** (for example "software jobs in Virginia" and "any tech job
+Watches 911 company job boards, finds **new** postings, and sends a **Discord card per posting** to
+your webhook, filtered by **profiles** (for example "software jobs in Virginia" and "any tech job
 paying $115k+"). All profiles share one webhook; a posting that matches several is sent once.
+Cards found together go out as **one message of up to 10** (one notification), within about a minute.
 
 ```
-**Software Engineer**                                   <- title, links to the posting
-Capital One
-Builds and maintains cloud-based payment APIs for the card platform.
-Requirements: 3+ yrs · Python, AWS · BS in CS · Secret clearance
-Salary: $120k–$150k/yr                                  <- omitted when the posting shows none
-Posted: Nov 28, 2026 9:14 AM · 2 days ago             <- in each reader's time zone, kept current
-Also in: Plano, TX · New York, NY                       <- same role in other cities, linked
-McLean, VA · Hybrid · Virginia SWE + Tech 115K+         <- footer: location · workplace · profiles
-@you @friend                                            <- the matching profiles' mentions
+@you @friend  3 new jobs                                <- the matching profiles' mentions, once each
+┃ Capital One                                           <- company
+┃ Software Engineer                                     <- title, links to the posting
+┃ Builds and maintains cloud-based payment APIs for the card platform.
+┃ 💰 Salary          📍 Location        🏢 Workplace     <- "Not listed" / "Not stated" when absent
+┃ $120k–$150k/yr     McLean, VA         Hybrid
+┃ 🧰 Requirements                       🕒 Posted
+┃ 3+ yrs · Python, AWS · BS in CS       Nov 28, 9:14 AM · 2 hours ago   <- reader's time zone, kept current
+┃ 🌎 Also in: Plano, TX · New York, NY                  <- same role in other cities, linked
+┃ via Workday · found Nov 28, 9:17 AM ET · Virginia SWE + Tech 115K+
+┃ … (the other cards)
+[Apply · Software Engineer] [Apply · Data Engineer] …   <- one button per card
 ```
+
+The card's colour shows the pay: green $150k+, blue $115k+, amber below, grey when none is listed
+(`salary_colors`; `color_by: category` colours by Software/Cybersecurity/IT/Data instead).
+`alert_layout: lines`, `batch_alerts: false` and `apply_button: false` bring back the plain one-message-
+per-posting format. If Discord refuses the buttons, the message is sent again without them.
 
 The summary and requirements come from the description by regex (no AI): boilerplate (About us,
 Benefits, EEO) is skipped, the summary is the first sentence about the role, and the requirements
@@ -121,8 +130,9 @@ an id not seen before is new. The first read of a board seeds it silently. A new
 some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
 seen), and the same company + title + location was not sent in the last 30 days (`dedupe_days`; reposts
 of the same job under a new id usually come back within 2-4 weeks).
-Several new postings are sent oldest first, honouring Discord's 429 `retry_after`. A message that
-fails is kept in the state's outbox and resent first on the next runs (up to `send_retries` runs,
+Several new postings are sent oldest first, as messages of up to 10 cards (after at most
+`batch_seconds`, 60), honouring Discord's 429 `retry_after`; a message Discord rejects outright is sent
+again card by card, so only a bad card is dropped. A message that fails is kept in the state's outbox and resent first on the next runs (up to `send_retries` runs,
 until it is older than `max_age_days`, or at once dropped if Discord rejects the message itself);
 after 3 failures in a row the rest of the run is queued without trying. A matching posting whose
 detail page fails to load is retried on the next runs (`detail_retries`, default 3; running out of

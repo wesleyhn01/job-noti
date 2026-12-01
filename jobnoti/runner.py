@@ -30,7 +30,7 @@ from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
 from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
 from .models import Fetcher, Job, Listing
-from .notify import Notification, NotifyError
+from .notify import MAX_EMBEDS, PLATFORM_NAMES, Notification, NotifyError, pack
 from .places import detect_workplace, split_places
 from .profiles import Posting
 from .schedule import Scheduler
@@ -244,8 +244,11 @@ class Runner:
         self._collected: list = []  # dry run / preview: (members, note), sorted and limited at the end
         self._send_failures_in_a_row = 0
         self._quick_off: set[str] = set()  # platforms whose quick checks are blocked this run
+        self._buffer: list = []  # alerts waiting to go out together (batch_seconds), each already in the outbox
+        self._buffer_since = 0.0
         if not dry_run:
             self._send_items(self._outbox_items())  # earlier failures first
+            self._flush(force=True)
         self._batch_keys: set[str] = self.state.outbox_dkeys()  # still queued: counts as sent for dedupe
 
         self._lane_sizes = {str(k).lower(): max(1, int(v)) for k, v in (self.cfg.get("platform_workers") or {}).items()}
@@ -275,7 +278,8 @@ class Runner:
         started, lists_done, n_lists = time.monotonic(), 0, len(todo) + len(quick)
         try:
             while futures:
-                done, _ = wait(list(futures), return_when=FIRST_COMPLETED)
+                done, _ = wait(list(futures), timeout=self._flush_wait(), return_when=FIRST_COMPLETED)
+                self._flush()
                 for fut in done:
                     task = futures.pop(fut)
                     if task[0] == "list":
@@ -302,6 +306,8 @@ class Runner:
         finally:
             for ex in lanes.values():
                 ex.shutdown(wait=False, cancel_futures=True)
+        if not dry_run:
+            self._flush(force=True)
         self.log(f"Done in {time.monotonic() - started:.0f}s ({self.http.stats['requests']} requests)")
 
         if dry_run:
@@ -358,6 +364,7 @@ class Runner:
             m = [{"key": c.key, "dkey": dedupe_key(c.board.company, c.job.title, c.job.location)} for c in members]
             items.append((members[0].key, n, m, members[0].posted, 0))
         self._send_items(items)
+        self._flush()
 
     # -- sending -----------------------------------------------------------------------------------
     MAX_CONSECUTIVE_SEND_FAILURES = 3  # Discord looks down: queue the rest instead of waiting on each
@@ -385,37 +392,84 @@ class Runner:
         return items
 
     def _send_items(self, items) -> None:
-        """Send (outbox key, note, members [{key, dkey}], posted, previous attempts) items. A message that
-        fails is kept in the state's outbox and retried on later runs, whatever its board does next."""
-        st = self.state
-        # Written to the outbox before sending, removed once Discord took it: a checkpoint taken at any
-        # point holds every unsent message (a crash resends at most the one in flight).
+        """Queue (outbox key, note, members [{key, dkey}], posted, previous attempts) items for sending.
+        Each is written to the outbox first and removed once Discord took it, so a checkpoint taken at
+        any point holds every unsent alert (a crash resends at most the message in flight)."""
         for key, n, members, posted, attempts in items:
             self._queue(key, n, members, posted, attempts, status="sending")
-        for key, n, members, posted, attempts in items:
-            if self._send_failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
+        if items and not self._buffer:
+            self._buffer_since = time.monotonic()
+        self._buffer.extend(items)
+
+    def _batch_seconds(self) -> float:
+        return float(self.cfg.get("batch_seconds") or 0) if self.cfg.get("batch_alerts", True) else 0.0
+
+    def _flush_wait(self) -> float | None:
+        """How long the run may wait for the next finished task before the buffer is due."""
+        if not self._buffer:
+            return None
+        return max(0.0, self._buffer_since + self._batch_seconds() - time.monotonic())
+
+    def _flush(self, force: bool = False) -> None:
+        """Send the buffered alerts once there are 10 (a full message), they have waited batch_seconds,
+        or the run ends; alerts found together go out as one message of up to 10 cards."""
+        if not self._buffer:
+            return
+        full = len(self._buffer) >= MAX_EMBEDS
+        if not (force or full or time.monotonic() - self._buffer_since >= self._batch_seconds()):
+            return
+        items, self._buffer = self._buffer, []
+        batching = bool(self.cfg.get("batch_alerts", True)) and hasattr(self._notifier, "send_batch")
+        groups = pack([n for _, n, *_ in items], max_embeds=MAX_EMBEDS if batching else 1)
+        i = 0
+        for g in groups:
+            self._send_message(items[i:i + len(g)])
+            i += len(g)
+
+    def _send_message(self, group) -> None:
+        """One Discord message holding `group`'s cards. A message Discord rejects outright is sent again
+        card by card, so only a card that is itself bad is dropped."""
+        if self._send_failures_in_a_row >= self.MAX_CONSECUTIVE_SEND_FAILURES:
+            for key, n, members, posted, attempts in group:
                 self._queue(key, n, members, posted, attempts)  # not tried: no attempt used
-                continue
-            try:
-                self._notifier.send(n)
-            except NotifyError as e:
-                self._send_failures_in_a_row += 1
+            return
+        try:
+            if len(group) == 1 or not hasattr(self._notifier, "send_batch"):
+                if len(group) > 1:
+                    for item in group:
+                        self._send_message([item])
+                    return
+                if hasattr(self._notifier, "send_batch"):
+                    self._notifier.send_batch([group[0][1]])
+                else:
+                    self._notifier.send(group[0][1])
+            else:
+                self._notifier.send_batch([n for _, n, *_ in group])
+        except NotifyError as e:
+            if e.permanent and len(group) > 1:
+                for item in group:
+                    self._send_message([item])
+                return
+            self._send_failures_in_a_row += 1
+            self.log(f"  send failed for {', '.join(k for k, *_ in group)}: {e}")
+            for key, n, members, posted, attempts in group:
                 self.report.send_failed += 1
-                self.log(f"  send failed for {key}: {e}")
                 if e.permanent or attempts + 1 >= int(self.cfg.get("send_retries") or 1):
                     self._drop_queued(key, members, f"giving up after {attempts + 1} attempt(s): {e}")
                 else:
                     self._queue(key, n, members, posted, attempts + 1)
-                if self._send_failures_in_a_row == self.MAX_CONSECUTIVE_SEND_FAILURES:
-                    self.log(f"  {self.MAX_CONSECUTIVE_SEND_FAILURES} sends failed in a row: the rest of this run is queued")
-                continue
-            self._send_failures_in_a_row = 0
+            if self._send_failures_in_a_row == self.MAX_CONSECUTIVE_SEND_FAILURES:
+                self.log(f"  {self.MAX_CONSECUTIVE_SEND_FAILURES} sends failed in a row: the rest of this run is queued")
+            return
+        self._send_failures_in_a_row = 0
+        st = self.state
+        for key, n, members, posted, attempts in group:
             st.outbox.pop(key, None)
             self._sent.append(n)
             for m in members:
                 st.mark_notified(m["dkey"], self.now)
                 st.record_job(m["key"], self.now, status="notified", notified_at=dates.iso(dates.utcnow()))
-            self._maybe_checkpoint()
+        self._maybe_checkpoint()
 
     def _queue(self, key, n: Notification, members, posted, attempts: int, status: str = "send_retry") -> None:
         prev = self.state.outbox.get(key) or {}
@@ -597,10 +651,26 @@ class Runner:
             category=cats[0],
             sort_key=dates.to_datetime(posted).timestamp(),
             posted_exact=not dates.DATE_ONLY.match(dates.display_value(posted, self.tz)),
+            layout=self.cfg.get("alert_layout") or "fields",
+            color=self._salary_color(salary) if self.cfg.get("color_by", "salary") == "salary" else None,
+            source=PLATFORM_NAMES.get(c.board.ats, c.board.ats.title()),
+            found=dates.format_short(c.first_seen, self.tz, self.cfg["timezone_label"]),
             workplace=j.workplace,
             profiles=[p.name for p in matched],
             mentions=mentions_for(matched, self.cfg["mention_user_ids"]),
         )
+
+    def _salary_color(self, salary) -> int:
+        """Card colour from yearly USD pay (mid of the range): the first salary_colors step it reaches;
+        grey when the posting lists no pay, or pay in another currency."""
+        annual = salary.annual_usd() if salary else None
+        if annual is None:
+            return 0x6B7280
+        mid = (annual[0] + annual[1]) / 2
+        for step in self.cfg.get("salary_colors") or []:
+            if mid >= float(step["min"]):
+                return int(step["color"])
+        return 0x6B7280
 
     def _group(self, notes):
         """One message per role: the same company + title in several locations is combined."""

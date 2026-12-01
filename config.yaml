@@ -7,6 +7,15 @@
 # Advanced > Developer Mode, then right-click a user > Copy User ID). DISCORD_USER_IDS overrides this.
 mention_user_ids: []
 combine_locations: true   # one message per role: the same company + title in several cities is combined
+alert_layout: fields      # fields: salary, location, workplace, requirements, posted as labelled boxes; lines: one per line
+batch_alerts: true        # alerts found together go out as one message of up to 10 cards (one notification)...
+batch_seconds: 60         # ...collected for at most this long, so a new alert waits at most about a minute
+apply_button: true        # an "Apply · <title>" button per card under the message
+color_by: salary          # card colour: salary (below) or category (Software blue, Cybersecurity red, IT green, Data purple)
+salary_colors:            # yearly USD pay (mid of the range) -> colour; no pay listed (or another currency): grey
+  - {min: 150k, color: '#22C55E'}   # green
+  - {min: 115k, color: '#3B82F6'}   # blue
+  - {min: 0, color: '#F59E0B'}      # amber
 
 # Health alert: at most once per health_alert_hours, and only when something is wrong, one message
 # lists platforms where most boards failed this run (e.g. Workday blocking the runner), boards failing

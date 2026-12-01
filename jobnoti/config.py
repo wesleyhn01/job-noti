@@ -24,6 +24,12 @@ DEFAULTS = {
     "requirements_max_chars": 150,
     "max_skills": 4,
     "mention_user_ids": [],
+    "alert_layout": "fields",
+    "batch_alerts": True,
+    "batch_seconds": 60,
+    "apply_button": True,
+    "color_by": "salary",
+    "salary_colors": [{"min": 150000, "color": "#22C55E"}, {"min": 115000, "color": "#3B82F6"}, {"min": 0, "color": "#F59E0B"}],
     "categories": {},
     "title_exclude": [],
     "skills": [],
@@ -99,11 +105,31 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
             parse_times(spec.get("times"))
         except (ValueError, AttributeError):
             raise ConfigError(f"config.yaml: schedule '{name}' needs times like [\"13:00\", \"20:00\"]") from None
+    if cfg["alert_layout"] not in ("fields", "lines"):
+        raise ConfigError(f"config.yaml: alert_layout must be fields or lines, got {cfg['alert_layout']!r}")
+    if cfg["color_by"] not in ("salary", "category"):
+        raise ConfigError(f"config.yaml: color_by must be salary or category, got {cfg['color_by']!r}")
+    steps = []
+    for step in cfg["salary_colors"] or []:
+        try:
+            color = step["color"]
+            color = int(str(color).lstrip("#"), 16) if isinstance(color, str) else int(color)
+            steps.append({"min": _salary_value(step["min"]), "color": color})
+        except (KeyError, TypeError, ValueError):
+            raise ConfigError("config.yaml: salary_colors entries look like {min: 150k, color: '#22C55E'}") from None
+    cfg["salary_colors"] = sorted(steps, key=lambda s: -s["min"])
     env_ids = os.environ.get("DISCORD_USER_IDS", "").strip()
     cfg["mention_user_ids"] = resolve_mentions(env_ids.split(",") if env_ids else cfg.get("mention_user_ids"))
     profiles_data = _read_yaml(profiles_path, "profiles.yaml") if profiles_path and os.path.exists(profiles_path) else None
     cfg["profiles"] = parse_profiles(profiles_data, list(cfg["categories"]))
     return cfg
+
+
+def _salary_value(v) -> float:
+    m = re.fullmatch(r"\$?\s*([\d,.]+)\s*([kK])?", str(v).strip())
+    if not m:
+        raise ValueError(v)
+    return float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
 
 
 def mentions_for(profiles: list[Profile], default: list[str]) -> list[str]:

@@ -155,6 +155,15 @@ def display_value(value: str, tz: ZoneInfo) -> str:
     return value
 
 
+def format_short(value: str | None, tz: ZoneInfo, label: str) -> str:
+    """'Nov 30, 2:17 PM ET' (local time, no year): when job-noti found a posting."""
+    dt = to_datetime(value)
+    if dt is None:
+        return ""
+    local = dt.astimezone(tz)
+    return f"{local.strftime('%b')} {local.day}, {local.hour % 12 or 12}:{local.strftime('%M')} {local.strftime('%p')} {label}"
+
+
 def format_posted(value: str, now: datetime, tz: ZoneInfo, label: str) -> str:
     """'Nov 28, 2026 9:14 AM ET · 2 days ago' (or 'Nov 28, 2026 · 2 days ago' for a bare date)."""
     value = display_value(value, tz)
