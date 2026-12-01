@@ -236,6 +236,14 @@ method where they differ.
 - Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).
 - GitHub may delay scheduled runs, and disables schedules in public repos after 60 days without
   repository activity (re-enable in the Actions tab).
+- **Actions minutes on a private repository.** GitHub-hosted runners are free without limit on a
+  public repository and on a self-hosted runner, but a private repository on the Free plan gets 2,000
+  minutes a month (each job rounded up to the minute; check your plan). Estimated use: an hourly run
+  is ~1 minute of setup, ~1-2 minutes for the ~480 non-Workday boards and ~4 minutes of Workday quick
+  checks; the 1 PM / 8 PM runs take ~10-20 minutes. That is roughly **4,000-5,000 minutes a month**:
+  over the private limit. To stay under it: keep the repository public, use a self-hosted runner (see
+  above; also the fix for Workday blocking), or remove `workday` from `quick_check` and run every 2
+  hours (`cron: "17 */2 * * *"`), about 1,500-2,000 minutes. **Settings → Billing** shows the real figure.
 
 ## Tests
 

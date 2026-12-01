@@ -142,6 +142,18 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.state.boards["fake/capone"]["status"], "blocked")
         self.assertEqual(self.state.boards["fake/acme"]["status"], "error")
 
+    def test_ids_on_unchanged_pages_stay_seen_and_gone_ones_age_out(self):
+        self.seed(capone=[job(1), job(2), job(3)])
+        # Lever-style: page with 1 changed (now 1 and 4), page with 2 unchanged, 3 gone from the board
+        self.fetcher.listings["capone"] = Listing([job(1), job(4, "SRE", posted="2026-12-20T15:00:00Z")], still_listed=["2"])
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-12-20T20:00:00Z"))
+        self.assertEqual([x.title for x in n.sent], ["SRE"])
+        seen = self.state.seen["fake/capone"]
+        self.assertEqual((seen["2"], seen["3"]), ("2026-12-20", "2026-11-30"))  # 2 refreshed, 3 not
+        self.fetcher.listings["capone"] = Listing([job(1), job(4, "SRE")], still_listed=["2"])
+        self.run_once(now=dates.to_datetime("2027-01-05T20:00:00Z"))  # 36 days after 3 was last listed
+        self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2", "4"})
+
     def test_gone_boards_back_off(self):
         self.fetcher.listings = {"capone": BoardGone("HTTP 404"), "acme": [job(9)]}
         hour = lambda h: NOW + timedelta(hours=h)  # noqa: E731
@@ -200,7 +212,16 @@ class RunnerTest(unittest.TestCase):
                          [("Senior Software Engineer", ["Virginia SWE", "Tech 115K+"], ["111", "222"])])
         self.assertEqual(r.report.matched["Tech 115K+"], 1)
         self.assertEqual(r.report.rejected["Tech 115K+"]["salary"], 2)  # $90-100k, and $25/hr = $52k
-        self.assertEqual(r.report.rejected["Virginia SWE"]["title"], 2)  # Data Engineer, IT Support: title is checked first
+        # Data Engineer and IT Support miss Virginia SWE's title rule at the listing stage, where title misses
+        # (the bulk of every listing) are not counted; they are not counted again at the final stage either.
+        self.assertEqual(r.report.rejected["Virginia SWE"]["title"], 0)
+
+    def test_each_rejection_counted_once(self):
+        self.seed()
+        self.fetcher.listings["capone"] = [job(1), job(2, loc="Austin, TX", description_html=DESC + "<p>$130,000 - $150,000</p>")]
+        r, sent, n = self.run_once(profiles=[{"name": "VA", "locations": ["VA"]}, {"name": "Pay", "min_salary": "115k"}])
+        self.assertEqual([x.profiles for x in n.sent], [["Pay"]])
+        self.assertEqual(dict(r.report.rejected["VA"]), {"location": 1})  # was 2: listing stage + final stage
 
     def test_same_role_in_several_cities_is_one_message(self):
         self.seed()

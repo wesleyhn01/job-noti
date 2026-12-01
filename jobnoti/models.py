@@ -52,6 +52,9 @@ class Listing:
     complete: bool = True
     # The server said the listing has not changed since the last run (HTTP 304): nothing to diff.
     unchanged: bool = False
+    # Ids known to be still listed without being in `jobs` (e.g. Lever pages that answered 304): they
+    # count as seen today and as part of a complete listing, but are never new postings.
+    still_listed: list[str] = field(default_factory=list)
 
 
 UNCHANGED = object()
@@ -100,15 +103,21 @@ class Fetcher:
         self._pending[(board, part)] = (key, url, resp.headers.get("ETag"))
         return json_of(resp)
 
-    def remember_etag(self, board: str, part: str = "", keep: bool = True, count: int | None = None) -> None:
-        """Store the ETag of the last get_json_cached(board, part); keep=False drops it instead."""
+    def remember_etag(self, board: str, part: str = "", keep: bool = True, count: int | None = None,
+                      ids: list[str] | None = None) -> None:
+        """Store the ETag of the last get_json_cached(board, part); keep=False drops it instead. `ids`:
+        the page's job ids, so a later 304 for the page still says which postings it lists."""
         key, url, etag = self._pending.pop((board, part), (None, None, None))
         if not key:
             return
         if etag and keep:
-            self.cache[key] = {"etag": etag, "url": url, **({"count": count} if count is not None else {})}
+            self.cache[key] = {"etag": etag, "url": url, **({"count": count} if count is not None else {}),
+                               **({"ids": ids} if ids is not None else {})}
         else:
             self.cache.pop(key, None)
 
     def cached_count(self, board: str, part: str) -> int | None:
         return (self.cache.get(f"etag:{self.name}/{board}#{part}") or {}).get("count")
+
+    def cached_ids(self, board: str, part: str) -> list[str] | None:
+        return (self.cache.get(f"etag:{self.name}/{board}#{part}") or {}).get("ids")

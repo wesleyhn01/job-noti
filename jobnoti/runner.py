@@ -49,6 +49,9 @@ class Candidate:
     key: str
     first_seen: str
     posted: str | None = None  # the time the alert shows (posted date, else first seen), set when matched
+    # Profiles that wanted it at the listing stage; the others' rejections were counted there already.
+    # None (a retry queued by an older version): count every profile.
+    wanted: list[str] | None = None
 
 
 @dataclass
@@ -150,7 +153,8 @@ class Runner:
                 continue  # board paused or not selected (--only): kept for a later run
             rec = self.state.jobs.get(key) or {}
             try:
-                out.append(Candidate(b, Job.from_dict(e["job"]), key, rec.get("first_seen") or e.get("queued_at")))
+                out.append(Candidate(b, Job.from_dict(e["job"]), key, rec.get("first_seen") or e.get("queued_at"),
+                                     wanted=e.get("wanted")))
             except Exception as err:  # unreadable entry: drop it rather than fail every run
                 self.state.pending.pop(key, None)
                 self._posting_error(key, "queued detail retry", err)
@@ -166,7 +170,7 @@ class Runner:
         # Running out of time is not the posting's fault: it does not use up an attempt.
         attempts = int(prev.get("attempts") or 0) + (0 if isinstance(err, BudgetExhausted) else 1)
         if attempts < int(self.cfg.get("detail_retries") or 0):
-            st.pending[c.key] = {"board": c.board.key, "job": c.job.to_dict(), "attempts": attempts,
+            st.pending[c.key] = {"board": c.board.key, "job": c.job.to_dict(), "attempts": attempts, "wanted": c.wanted,
                                  "queued_at": prev.get("queued_at") or dates.iso(self.now), "error": str(err)[:200]}
             st.record_job(c.key, self.now, status="detail_retry")
             self.report.detail_queued += 1
@@ -327,7 +331,7 @@ class Runner:
         if not self.preview and not self._dry_run:
             for c in cands:
                 self.state.pending.setdefault(c.key, {"board": c.board.key, "job": c.job.to_dict(), "attempts": 0,
-                                                      "queued_at": dates.iso(self.now)})
+                                                      "queued_at": dates.iso(self.now), "wanted": c.wanted})
         if self.http.deadline is not None and time.monotonic() > self.http.deadline:
             # Out of time: no new detail requests; those postings wait in `pending` for the next run.
             self._deliver([(c, BudgetExhausted("run time budget used up") if c.job.needs_detail else None) for c in cands])
@@ -509,26 +513,28 @@ class Runner:
             self.report.boards_unchanged += 1
             return []
         jobs = [j for j in listing.jobs if j.id and j.title]
+        still = list(listing.still_listed)
+        listed = len(jobs) + len(still)
         # A sudden empty listing is treated as a failed read, never as every job closing.
-        if not jobs and prev >= 3:
+        if not listed and prev >= 3:
             st.record_ok(b.key, prev, self.now, status="suspect", note=f"empty listing (had {prev})")
             self.report.boards_suspect.append((b, f"empty listing, previously {prev}"))
             return []
         if not st.is_seeded(b.key) and not self.preview:
-            st.mark_seen(b.key, (j.id for j in jobs), self.now, full=listing.complete)
+            st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete)
             st.board(b.key)["seeded_at"] = dates.iso(self.now)
-            st.record_ok(b.key, len(jobs), self.now)
+            st.record_ok(b.key, listed, self.now)
             self.report.boards_seeded += 1
             return []
         seen = st.seen_ids(b.key)
         new = [j for j in jobs if j.id not in seen]
-        shrunk = prev >= 20 and len(jobs) < 0.3 * prev and listing.complete
-        st.mark_seen(b.key, (j.id for j in jobs), self.now, full=listing.complete and not shrunk)
+        shrunk = prev >= 20 and listed < 0.3 * prev and listing.complete
+        st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete and not shrunk)
         if listing.complete and not shrunk:
             st.prune_seen(b.key, self.now, self.cfg["seen_retention_days"])
         if shrunk:
-            self.report.boards_suspect.append((b, f"listing shrank from {prev} to {len(jobs)}"))
-        st.record_ok(b.key, len(jobs) if listing.complete and not shrunk else max(prev, len(jobs)), self.now)
+            self.report.boards_suspect.append((b, f"listing shrank from {prev} to {listed}"))
+        st.record_ok(b.key, listed if listing.complete and not shrunk else max(prev, listed), self.now)
         self.report.boards_ok += 1
         self.report.new_postings += len(new)
 
@@ -572,7 +578,8 @@ class Runner:
         if not cats:
             return None
         j.workplace = j.workplace or detect_workplace(j.title, j.location)
-        if not self._match(b, j, cats, final=False):
+        wanted = self._match(b, j, cats, final=False)
+        if not wanted:
             return None
         key = job_key(b.key, j.id)
         age = dates.age_days(j.posted_at, self.now)
@@ -580,14 +587,16 @@ class Runner:
             self.report.skipped_old += 1
             return None
         rec = self.state.record_job(key, self.now, title=j.title, company=b.company, location=j.location, url=j.url)
-        return Candidate(b, j, key, rec["first_seen"])
+        return Candidate(b, j, key, rec["first_seen"], wanted=[p.name for p in wanted])
 
     def _posting_error(self, key: str, stage: str, e: Exception) -> None:
         self.report.posting_errors += 1
         self.log(f"  {key}: skipped, {stage} failed with {type(e).__name__}: {str(e)[:150]}")
         self.state.record_job(key, self.now, status="error", error=f"{stage}: {type(e).__name__}: {str(e)[:200]}")
 
-    def _match(self, b: Board, j: Job, cats: list[str], final: bool, salary=None, reqs=None) -> list:
+    def _match(self, b: Board, j: Job, cats: list[str], final: bool, salary=None, reqs=None, wanted=None) -> list:
+        """Profiles that want the posting. Each rejection is counted once per posting (for `preview`'s
+        "filtered out by"): at the listing stage, or at the final stage for profiles that passed it."""
         post = Posting(company=b.company, sector=b.sector, subsector=b.subsector, title=j.title, categories=set(cats),
                        places=split_places(j.location), workplace=j.workplace, salary=salary, reqs=reqs, final=final)
         matched = []
@@ -595,6 +604,8 @@ class Runner:
             reason = p.reject(post)
             if reason is None:
                 matched.append(p)
+            elif final and wanted is not None and p.name not in wanted:
+                continue  # already counted when the listing was checked
             elif final or reason != "title":  # title misses are the bulk of every listing: not worth counting
                 self.report.rejected[p.name][reason] += 1
         return matched
@@ -617,7 +628,7 @@ class Runner:
         j.workplace = j.workplace or detect_workplace(j.title, j.location, text)
         salary = j.salary or salary_from_text(text)
         reqs = requirements(j.description_html, self.skills, self.cfg["max_skills"]) if j.description_html else Requirements()
-        matched = self._match(c.board, j, cats, final=True, salary=salary, reqs=reqs)
+        matched = self._match(c.board, j, cats, final=True, salary=salary, reqs=reqs, wanted=c.wanted)
         st.record_job(c.key, self.now, posted_at=j.posted_at, title=j.title, location=j.location, url=j.url,
                       profiles=[p.name for p in matched])
         if not matched:

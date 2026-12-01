@@ -159,8 +159,17 @@ class PagedEtagTest(unittest.TestCase):
         lv2.cache, lv2.conditional = lv.cache, True
         listing = lv2.list_jobs("x")
         self.assertEqual(len(listing.jobs), 100)  # only the changed page is parsed
-        self.assertFalse(listing.complete)  # ids on skipped pages were not listed: no pruning
+        # ...and the unchanged pages' ids come from their saved ETag entries: still a complete listing,
+        # so ids that left the board can age out of `seen` (they stayed forever before)
+        self.assertTrue(listing.complete)
+        self.assertEqual(len(listing.still_listed), 107)
         self.assertEqual(len(http2.fake.calls), 3)
+        # an ETag saved by an older version (no ids): unknown pages, so not complete
+        old_cache = {k: {kk: vv for kk, vv in v.items() if kk != "ids"} for k, v in lv.cache.items()}
+        f4, _ = fetchers(routes)
+        lv4 = f4["lever"]
+        lv4.cache, lv4.conditional = old_cache, True
+        self.assertFalse(lv4.list_jobs("x").complete)
         # all pages unchanged: the board is unchanged
         f3, _ = fetchers([("GET", r"lever", (304, ""))])
         lv3 = f3["lever"]
