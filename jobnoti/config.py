@@ -56,7 +56,11 @@ DEFAULTS = {
     "delivery": "discord",
     "sheet_rows_per_append": 100,
     "description_max_chars": 45000,
-    "ping_threshold": 70,
+    "strong_match_score": 70,
+    "top_matches": 3,
+    "rating_wait_hours": 4,
+    "notify_lookback_days": 3,
+    "notify_list_max": 40,
 }
 
 
@@ -114,6 +118,12 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
         raise ConfigError(f"config.yaml: alert_layout must be fields or lines, got {cfg['alert_layout']!r}")
     if cfg["delivery"] not in ("discord", "sheet"):
         raise ConfigError(f"config.yaml: delivery must be discord or sheet, got {cfg['delivery']!r}")
+    for key in ("strong_match_score", "top_matches", "rating_wait_hours", "notify_lookback_days", "notify_list_max"):
+        try:
+            if float(cfg[key]) < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ConfigError(f"config.yaml: {key} must be a number of 0 or more, got {cfg[key]!r}") from None
     if cfg["color_by"] not in ("salary", "category"):
         raise ConfigError(f"config.yaml: color_by must be salary or category, got {cfg['color_by']!r}")
     steps = []

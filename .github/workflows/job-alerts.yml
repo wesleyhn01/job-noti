@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "run = read boards + deliver + save state · notify-ratings = ping people about rated jobs · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
+        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
         type: choice
         options: [run, notify-ratings, setup-sheet, preview, test-webhook, check, dry-run]
         default: run

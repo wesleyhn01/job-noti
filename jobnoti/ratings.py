@@ -1,29 +1,44 @@
-"""Grouped Discord pings from the jobs sheet's resume ratings (`python -m jobnoti notify-ratings`).
+"""Per-person Discord digests from the jobs sheet (`python -m jobnoti notify-ratings`).
 
-The Claude rating task scores every new `Jobs` row against every active resume (columns N-S). This
-command then sends, per person, ONE message pinging only them with all their jobs scoring at least
-`ping_threshold` that they were not pinged about yet (more than 10 jobs: further messages of up to 10
-cards, without a second ping). After each message it appends "Name <time>" to the `notified` column of
-those rows, so a re-run never pings twice; a failed send leaves the column alone and the next run
-retries. Jobs below the threshold stay in the sheet only.
+Each person in the `Resumes` tab follows some profiles (column `profiles`; blank = all). Every new
+`Jobs` row matching one of their profiles goes into THEIR message, whatever its score:
+
+- the top `top_matches` (3) jobs by their resume score are full cards with Claude's reason;
+- every other job follows as a compact ranked list (score, title link, company, location, pay);
+- the message pings only that person, once; more than fits in one message continues without a ping.
+
+The Claude rating task scores the rows first. A row it could not rate (`error`), or has not rated
+`rating_wait_hours` after it was found, is still sent, marked "not rated", so a job never waits on
+the rating. After each message, "Name <time>" is appended to the row's `notified` column, so a re-run
+never sends a job to the same person twice; a failed send leaves it alone and the next run retries.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from . import dates
-from .notify import MAX_EMBEDS, Notification, NotifyError, pack
+from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, Notification, NotifyError, _button, embed_chars
 from .sheets import JOBS_TAB, RESUMES_TAB, SheetClient, col_letter, now_iso, settings
 
 SCORE_RE = re.compile(r"^(.+?)\s*[:=–-]?\s+(\d{1,3})(?:\s*/\s*100)?$|^(.+?)\s*[:=]\s*(\d{1,3})(?:\s*/\s*100)?$")
 NOTIFIED_RE = re.compile(r"^(.*\S)\s+\d{4}-\d\d-\d\dT\S*$")
 WORKPLACE_KEYS = {"Remote": "remote", "Hybrid": "hybrid", "On-site": "onsite"}
+MEDALS = ["🥇", "🥈", "🥉"]
+LIST_CHARS = 3500  # per list embed (Discord allows 4,096 in a description)
+GREY = 0x6B7280
+# Settings-tab names that override config.yaml for this command.
+SETTING_KEYS = ("strong_match_score", "top_matches", "rating_wait_hours", "notify_lookback_days", "notify_list_max")
 
 
 def _truthy(v) -> bool:
     return str(v).strip().lower() in ("true", "yes", "y", "1", "x", "✓", "active")
+
+
+def _names(text: str) -> set[str]:
+    return {p.strip().lower() for p in re.split(r"[,;\n]", text or "") if p.strip()}
 
 
 def parse_scores(text: str) -> dict[str, int]:
@@ -34,6 +49,17 @@ def parse_scores(text: str) -> dict[str, int]:
         if m:
             name, score = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
             out[name.strip().lower()] = min(100, int(score))
+    return out
+
+
+def parse_reasons(text: str, names: set[str]) -> dict[str, str]:
+    """The `why` column, one line per scored resume: 'Skyler: strong Python/AWS match'. Only lines
+    starting with a known name count (a reason may itself contain a colon)."""
+    out = {}
+    for line in (text or "").splitlines():
+        name, sep, reason = line.partition(":")
+        if sep and name.strip().lower() in names and reason.strip():
+            out[name.strip().lower()] = reason.strip()
     return out
 
 
@@ -52,18 +78,45 @@ def parse_notified(text: str) -> set[str]:
 class Person:
     name: str
     user_id: str
+    profiles: set[str] = field(default_factory=set)  # lower-case profile names; empty = every profile
+
+    @property
+    def key(self) -> str:
+        return self.name.lower()
+
+    def follows(self, row_profiles: set[str]) -> bool:
+        return not self.profiles or bool(self.profiles & row_profiles)
 
 
 @dataclass
 class Row:
     number: int            # sheet row number (1 = headers)
     cells: dict[str, str]
-    scores: dict[str, int]
     notified: str          # current text of the notified column
     names_notified: set[str] = field(default_factory=set)
 
     def get(self, key: str) -> str:
         return (self.cells.get(key) or "").strip()
+
+    @property
+    def status(self) -> str:
+        return self.get("rating_status").lower()
+
+    @property
+    def profiles(self) -> set[str]:
+        return _names(self.get("profiles"))
+
+
+@dataclass
+class Pick:
+    """One job in one person's digest."""
+    row: Row
+    score: int | None      # None: not rated (yet, or the rating failed)
+    reason: str = ""
+
+    def rank_key(self):
+        dt = dates.to_datetime(self.row.get("posted")) or dates.to_datetime(self.row.get("found_at"))
+        return (self.score is None, -(self.score or 0), -(dt.timestamp() if dt else 0), self.row.number)
 
 
 def _table(values: list[list[str]]) -> tuple[list[str], list[dict[str, str]]]:
@@ -74,8 +127,9 @@ def _table(values: list[list[str]]) -> tuple[list[str], list[dict[str, str]]]:
     return headers, rows
 
 
-def read_people(client: SheetClient, log=print) -> list[Person]:
+def read_people(client: SheetClient, known_profiles: list[str] | None = None, log=print) -> list[Person]:
     _, rows = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+    known = {p.lower() for p in known_profiles or []}
     people = []
     for r in rows:
         name = (r.get("name") or "").strip()
@@ -83,37 +137,66 @@ def read_people(client: SheetClient, log=print) -> list[Person]:
         if not name or ("active" in r and str(r.get("active")).strip() and not _truthy(r.get("active"))):
             continue
         if not uid:
-            log(f"  Resumes: {name} has no discord_user_id: not pinged")
+            log(f"  Resumes: {name} has no discord_user_id: not notified")
             continue
-        people.append(Person(name, uid))
+        profiles = _names(r.get("profiles", ""))
+        unknown = profiles - known if known else set()
+        if unknown:
+            log(f"  Resumes: {name} follows unknown profile(s) {', '.join(sorted(unknown))} "
+                f"(profiles.yaml has: {', '.join(known_profiles)})")
+        people.append(Person(name, uid, profiles))
     return people
 
 
-def read_rated_rows(client: SheetClient) -> tuple[str, list[Row]]:
-    """Rows rated by the Claude task, and the column letter of `notified`."""
+def read_rows(client: SheetClient) -> tuple[str, list[Row]]:
+    """Every `Jobs` row, and the column letter of `notified`."""
     headers, rows = _table(client.get_values(f"{JOBS_TAB}!A1:T"))
     if "notified" not in headers or "all_scores" not in headers:
         raise NotifyError(f"tab {JOBS_TAB} has no notified/all_scores header (run `python -m jobnoti setup-sheet`)")
     col = col_letter(headers.index("notified"))
+    return col, [Row(i, r, r.get("notified", ""), parse_notified(r.get("notified", ""))) for i, r in enumerate(rows, start=2)]
+
+
+def options(client: SheetClient, cfg: dict, log=print) -> dict[str, float]:
+    """config.yaml values, overridden by same-named rows of the sheet's Settings tab."""
+    out = {k: float(cfg[k]) for k in SETTING_KEYS}
+    for k, v in settings(client).items():
+        if k in out and v:
+            try:
+                out[k] = float(v)
+            except ValueError:
+                log(f"  Settings: {k} {v!r} is not a number; using {out[k]:g}")
+    return out
+
+
+def picks_for(person: Person, rows: list[Row], opts: dict, now, people_names: set[str]) -> list[Pick]:
+    """This person's new jobs, best first: every row of a profile they follow that is rated, failed to
+    rate, or has waited rating_wait_hours, found within notify_lookback_days, not sent to them yet."""
+    wait = timedelta(hours=opts["rating_wait_hours"])
+    lookback = timedelta(days=opts["notify_lookback_days"])
     out = []
-    for i, r in enumerate(rows, start=2):
-        if (r.get("rating_status") or "").strip().lower() != "rated":
+    for r in rows:
+        if not r.get("job_key") or person.key in r.names_notified or not person.follows(r.profiles):
             continue
-        out.append(Row(i, r, parse_scores(r.get("all_scores", "")), r.get("notified", ""),
-                       parse_notified(r.get("notified", ""))))
-    return col, out
+        found = dates.to_datetime(r.get("found_at"))
+        if found and now - found > lookback:
+            continue
+        if r.status == "rated":
+            score = parse_scores(r.get("all_scores")).get(person.key)  # None: their resume was not scored
+            reasons = parse_reasons(r.get("why"), people_names)
+            reason = reasons.get(person.key) or (r.get("why") if not reasons and r.get("best_resume").lower() == person.key else "")
+            out.append(Pick(r, score, reason))
+        elif r.status == "error" or (found is None or now - found >= wait):
+            out.append(Pick(r, None))
+        # else: waiting for the rating task
+    return sorted(out, key=Pick.rank_key)
 
 
-def _score_color(score: int) -> int:
-    return 0x22C55E if score >= 85 else 0x3B82F6 if score >= 70 else 0xF59E0B
-
-
-def row_note(row: Row, person: Person, score: int, cfg: dict, now) -> Notification:
-    tz = ZoneInfo(cfg["timezone"])
+def card(p: Pick, rank: int, cfg: dict, now) -> Notification:
+    row, tz = p.row, ZoneInfo(cfg["timezone"])
     posted = row.get("posted")
     dt = dates.to_datetime(posted) if posted else None
-    why = row.get("why") if row.get("best_resume").lower() == person.name.lower() else ""
-    location = row.get("location")
+    score = f"{p.score}/100" if p.score is not None else "not rated"
     return Notification(
         title=row.get("title") or "(untitled)",
         url=row.get("url"),
@@ -122,73 +205,182 @@ def row_note(row: Row, person: Person, score: int, cfg: dict, now) -> Notificati
         requirements=row.get("requirements"),
         salary=row.get("salary") or None,
         posted=dates.format_posted(posted, now, tz, cfg["timezone_label"]) if dt else (posted or "—"),
-        location=location.split(" · also in: ")[0],
+        location=row.get("location").split(" · also in: ")[0],
         category=row.get("category"),
         sort_key=dt.timestamp() if dt else 0,
         posted_exact=bool(dt) and not dates.DATE_ONLY.match(dates.display_value(posted, tz)),
         workplace=WORKPLACE_KEYS.get(row.get("workplace")),
-        layout=cfg.get("alert_layout") or "fields",
-        color=_score_color(score),
+        layout="fields",
+        color=_score_color(p.score),
         found=dates.format_short(row.get("found_at"), tz, cfg["timezone_label"]) if row.get("found_at") else "",
-        match=" · ".join(x for x in (person.name, f"{score}/100", why) if x),
+        profiles=[x.strip() for x in row.get("profiles").split(",") if x.strip()],
+        match=" · ".join(x for x in (f"{MEDALS[rank] if rank < 3 else f'#{rank + 1}'} {score}", p.reason) if x),
     )
 
 
-def threshold(client: SheetClient, cfg: dict, log=print) -> int:
-    value = settings(client).get("ping_threshold")
+def _score_color(score: int | None) -> int:
+    if score is None:
+        return GREY
+    return 0x22C55E if score >= 85 else 0x3B82F6 if score >= 70 else 0xF59E0B
+
+
+def _short(s: str, n: int) -> str:
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def list_line(p: Pick, rank: int, strong: float) -> str:
+    row = p.row
+    score = "–" if p.score is None else f"**{p.score}**" + (" ⭐" if p.score >= strong else "")
+    title = _short(row.get("title"), 90).replace("[", "(").replace("]", ")")
+    url = row.get("url").replace(")", "%29").replace(" ", "%20")
+    link = f"[{title}]({url})" if url.startswith("http") else title
+    where = row.get("location").split(" · also in: ")[0]
+    extra = " · ".join(x for x in (_short(row.get("company"), 40), _short(where, 40), row.get("workplace"),
+                                   _short(row.get("salary"), 30)) if x)
+    return f"`#{rank + 1}` {score} · {link} — {extra}"
+
+
+@dataclass
+class Message:
+    content: str
+    mentions: list[str]
+    embeds: list[dict]
+    buttons: list[dict]
+    rows: list[Row]
+
+
+def build_messages(person: Person, picks: list[Pick], opts: dict, cfg: dict, now) -> list[Message]:
+    """The digest as Discord messages: ping + headline, top cards, then the ranked list."""
+    top_n = int(opts["top_matches"])
+    strong = opts["strong_match_score"]
+    scored = [p for p in picks if p.score is not None]
+    top = scored[:top_n]
+    top_ids = {id(p) for p in top}
+    rest = [p for p in picks if id(p) not in top_ids]
+    cap = int(opts["notify_list_max"])
+    shown, hidden = rest[:cap], rest[cap:]
+
+    # (embed, rows it covers, button)
+    blocks: list[tuple[dict, list[Row], dict | None]] = []
+    for i, p in enumerate(top):
+        n = card(p, i, cfg, now)
+        blocks.append((n.embed(), [p.row], _button(n)))
+    lines, line_rows = [], []
+
+    def flush_list():
+        if lines:
+            title = "More new jobs for you" if not any(b[0].get("_list") for b in blocks) else "More new jobs (continued)"
+            e = {"title": title, "description": "\n".join(lines), "color": GREY, "_list": True}
+            blocks.append((e, list(line_rows), None))
+            lines.clear()
+            line_rows.clear()
+
+    for i, p in enumerate(shown, start=len(top)):
+        ln = list_line(p, i, strong)
+        if lines and sum(len(x) + 1 for x in lines) + len(ln) > LIST_CHARS:
+            flush_list()
+        lines.append(ln)
+        line_rows.append(p.row)
+    if hidden:
+        lines.append(f"… and {len(hidden)} more in the jobs sheet")
+        line_rows.extend(p.row for p in hidden)
+    flush_list()
+    if blocks and blocks[-1][0].get("_list"):
+        blocks[-1][0]["footer"] = {"text": f"Scores: Claude, against {person.name}'s resume · ⭐ {strong:g}+ · "
+                                           "every job is also in the jobs sheet"}
+
+    n_strong = sum(1 for p in scored if p.score >= strong)
+    unrated = len(picks) - len(scored)
+    head = f"**{person.name}: {len(picks)} new job{'s' if len(picks) != 1 else ''}**"
+    bits = [f"{n_strong} strong match{'es' if n_strong != 1 else ''} ({strong:g}+)"]
+    if top:
+        bits.append(f"your top {len(top)} first" if len(top) > 1 else "your top match first")
+    if unrated:
+        bits.append(f"{unrated} not rated")
+
+    messages: list[Message] = []
+    cur: list = []
+    size = 0
+    for b in blocks:
+        c = embed_chars(b[0])
+        if cur and (len(cur) >= MAX_EMBEDS or size + c > MAX_MESSAGE_CHARS):
+            messages.append(cur)
+            cur, size = [], 0
+        cur.append(b)
+        size += c
+    if cur:
+        messages.append(cur)
+    out = []
+    for i, group in enumerate(messages):
+        if i == 0:
+            content, mentions = f"<@{person.user_id}> {head} · " + " · ".join(bits), [person.user_id]
+        else:
+            content, mentions = f"**{person.name}: new jobs, continued ({i + 1}/{len(messages)})**", []
+        embeds = [{k: v for k, v in e.items() if k != "_list"} for e, _, _ in group]
+        rows = [r for _, rs, _ in group for r in rs]
+        out.append(Message(content, mentions, embeds, [btn for _, _, btn in group if btn], rows))
+    return out
+
+
+def payload(m: Message, buttons: bool = True) -> dict:
+    body = {"content": m.content, "embeds": m.embeds, "allowed_mentions": {"parse": [], "users": m.mentions}}
+    if buttons and m.buttons:
+        body["components"] = [{"type": 1, "components": m.buttons[i:i + 5]} for i in range(0, len(m.buttons), 5)]
+    return body
+
+
+def send(webhook, m: Message) -> None:
+    """Send one message; if Discord refuses the Apply buttons, again without them."""
+    body = payload(m, buttons=getattr(webhook, "buttons", True))
     try:
-        return int(float(value)) if value else int(cfg.get("ping_threshold", 70))
-    except ValueError:
-        log(f"  Settings: ping_threshold {value!r} is not a number; using {cfg.get('ping_threshold', 70)}")
-        return int(cfg.get("ping_threshold", 70))
+        webhook.send_payload(body)
+    except NotifyError as e:
+        if not (e.permanent and body.get("components")):
+            raise
+        webhook.buttons = False
+        webhook.send_payload(payload(m, buttons=False))
 
 
 def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print) -> dict:
-    """Send the grouped pings. Returns counts: people, messages, jobs, failed."""
+    """Send each person their digest. Returns counts: people, messages, jobs, failed."""
     now = now or dates.utcnow()
-    limit = threshold(client, cfg, log)
-    people = read_people(client, log)
-    col, rows = read_rated_rows(client)
+    opts = options(client, cfg, log)
+    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log)
+    col, rows = read_rows(client)
+    names = {p.key for p in people}
     stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0}
-    log(f"{len(rows)} rated row(s), {len(people)} active resume(s), ping threshold {limit}")
+    log(f"{len(rows)} row(s) in the sheet, {len(people)} active person(s); strong match {opts['strong_match_score']:g}+, "
+        f"top {int(opts['top_matches'])} as cards")
     for person in people:
-        key = person.name.lower()
-        mine = [(r, r.scores[key]) for r in rows
-                if key in r.scores and r.scores[key] >= limit and key not in r.names_notified]
-        if not mine:
+        picks = picks_for(person, rows, opts, now, names)
+        if not picks:
+            log(f"  {person.name}: nothing new")
             continue
-        mine.sort(key=lambda rs: (-rs[1], -rs[0].number))
-        notes = [row_note(r, person, s, cfg, now) for r, s in mine]
-        by_note = {id(n): r for n, (r, _) in zip(notes, mine)}
-        groups = pack(notes, max_embeds=MAX_EMBEDS)
-        total = len(notes)
         stats["people"] += 1
-        for i, group in enumerate(groups):
-            if i == 0:
-                head = f"**{person.name}: {total} new job{'s' if total != 1 else ''} match{'es' if total == 1 else ''} your resume**"
-                content, mentions = f"<@{person.user_id}> {head}", [person.user_id]
-            else:
-                content, mentions = f"**{person.name}: more matches ({i + 1}/{len(groups)})**", []
+        msgs = build_messages(person, picks, opts, cfg, now)
+        sent_jobs = 0
+        for m in msgs:
             try:
-                webhook.send_batch(group, content=content, mentions=mentions)
+                send(webhook, m)
             except NotifyError as e:
                 stats["failed"] += 1
                 log(f"  {person.name}: send failed ({e}); their remaining jobs are retried next run")
                 break
             stats["messages"] += 1
-            stats["jobs"] += len(group)
+            sent_jobs += len(m.rows)
             stamp = now_iso()
             data = []
-            for n in group:
-                r = by_note[id(n)]
+            for r in m.rows:
                 r.notified = (r.notified + "; " if r.notified.strip() else "") + f"{person.name} {stamp}"
-                r.names_notified.add(key)
+                r.names_notified.add(person.key)
                 data.append({"range": f"{JOBS_TAB}!{col}{r.number}", "values": [[r.notified]]})
             try:
                 client.update(data)
             except NotifyError as e:
                 stats["failed"] += 1
-                log(f"  {person.name}: pinged, but marking the rows failed ({e}): they may be pinged again")
+                log(f"  {person.name}: sent, but marking the rows failed ({e}): they may be sent again")
                 break
-        log(f"  {person.name}: {total} job(s) at or above {limit}")
+        stats["jobs"] += sent_jobs
+        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) sent in {len(msgs)} message(s)")
     return stats

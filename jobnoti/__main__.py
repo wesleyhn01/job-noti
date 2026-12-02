@@ -6,7 +6,7 @@
   python -m jobnoti run               fetch due boards, send new matches (Discord, or rows of the jobs sheet), save state
   python -m jobnoti run --dry-run     same, but print instead of sending and do not save state
   python -m jobnoti setup-sheet       create the jobs sheet's tabs and headers (delivery: sheet)
-  python -m jobnoti notify-ratings    ping each person on Discord with their jobs rated at or above the threshold
+  python -m jobnoti notify-ratings    send each person on Discord their new jobs, best resume scores first
   python -m jobnoti check             test every board, report dead/empty/failing ones
   python -m jobnoti gen-companies     rebuild companies.yaml from data/companies_master.csv
 """
@@ -203,7 +203,7 @@ def cmd_setup_sheet(args) -> int:
         log(str(e))
         return 2
     log("; ".join(done) if done else "The sheet already has every tab and header.")
-    log("Next: fill the Resumes tab (name, discord_user_id, resume_url, active = TRUE).")
+    log("Next: fill the Resumes tab (name, discord_user_id, profiles, resume_url, active = TRUE).")
     return 0
 
 
@@ -216,7 +216,7 @@ def cmd_notify_ratings(args) -> int:
     except NotifyError as e:
         log(str(e))
         return 2
-    log(f"Pinged {stats['people']} person(s): {stats['jobs']} job(s) in {stats['messages']} message(s)"
+    log(f"Sent {stats['people']} person(s) their new jobs: {stats['jobs']} job(s) in {stats['messages']} message(s)"
         + (f", {stats['failed']} failure(s) (retried next run)" if stats["failed"] else ""))
     return 1 if stats["failed"] else 0
 
@@ -273,7 +273,7 @@ def main(argv=None) -> int:
 
     sub.add_parser("setup-sheet", help="create the jobs sheet's tabs and header rows (needs GOOGLE_SERVICE_ACCOUNT_JSON, "
                    "JOB_SHEET_ID)").set_defaults(func=cmd_setup_sheet)
-    sub.add_parser("notify-ratings", help="ping each person on Discord with their newly rated matching jobs"
+    sub.add_parser("notify-ratings", help="send each person on Discord their new jobs, best resume scores first"
                    ).set_defaults(func=cmd_notify_ratings)
 
     c = sub.add_parser("check", help="test every board and report dead or empty ones")

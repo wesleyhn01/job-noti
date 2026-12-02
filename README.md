@@ -25,9 +25,10 @@ The card's colour shows the pay: green $150k+, blue $115k+, amber below, grey wh
 `alert_layout: lines`, `batch_alerts: false` and `apply_button: false` bring back the plain one-message-
 per-posting format. If Discord refuses the buttons, the message is sent again without them.
 
-**As configured now (`delivery: sheet`)** the postings go to a **Google Sheet** instead, a Claude
-scheduled task rates each one against every resume, and each person gets **one Discord message** with
-all their jobs scoring 70+; see *Jobs sheet and resume ratings*. `delivery: discord` in `config.yaml`
+**As configured now (`delivery: sheet`)** the postings go to a **Google Sheet** (the backup), a Claude
+scheduled task scores each one against the resumes, and twice a day each person gets **one Discord
+message** with every new job of the profiles they follow: their top 3 as full cards with Claude's
+reason, the rest as a ranked list; see *Jobs sheet and resume ratings*. `delivery: discord` in `config.yaml`
 brings back the cards above, sent as postings are found.
 
 The summary and requirements come from the description by regex (no AI): boilerplate (About us,
@@ -57,10 +58,24 @@ With `delivery: sheet` (the current setting), twice a day:
 ```
 GitHub Actions  ~1:17 PM / ~8:17 PM ET  read every board → append each new matching posting to the sheet
 Claude task     2:13 PM / 9:13 PM ET    score each new row 0-100 against every resume → write the scores
-GitHub Actions  ~3 PM / ~10 PM ET       per person: ONE Discord message with all their jobs scoring ≥ 70
+GitHub Actions  ~3 PM / ~10 PM ET       per person: ONE Discord message with ALL their new jobs, best first
 ```
 
-Every posting that passes `profiles.yaml` goes into the sheet, whatever its score. The sheet has three tabs:
+Discord is where people look; the sheet is the backup and the place the scores live. Every posting
+that passes `profiles.yaml` goes into the sheet, and every one reaches the people who follow its
+profile on Discord, whatever its score: the score decides the order, not whether it is sent.
+
+```
+@Alex **Alex: 10 new jobs** · 4 strong matches (70+) · your top 3 first
+┃ Capital One · Software Engineer                       <- top 3: full cards, each with an Apply button
+┃ 🎯 Match  🥇 91/100 · 4 yrs Python/AWS match; hybrid McLean works   <- Claude's reason, for Alex
+┃ 💰 Salary · 📍 Location · 🏢 Workplace · 🧰 Requirements · 🕒 Posted
+┃ … 🥈 88/100 …, 🥉 75/100 …
+┃ More new jobs for you                                  <- the other 7, ranked
+┃ #4 72 ⭐ · Data Engineer — Acme · Reston, VA · Hybrid · $140k–$160k/yr   <- title links to the posting
+┃ #5 69 · …
+┃ #10 – · Help Desk Technician — …                        <- "–": not rated (see below)
+``` The sheet has three tabs:
 
 - **`Jobs`** (one row per posting, header row frozen). Actions writes A-M and T, the Claude task
   writes only N-S, so the two never overwrite each other:
@@ -75,18 +90,33 @@ Every posting that passes `profiles.yaml` goes into the sheet, whatever its scor
   `job_key` is unique (`ats/board#id`); a row is never added twice. N is blank for a new row, `rated`
   or `error` after the Claude task. The description (cut at 45,000 characters, `description_max_chars`)
   is there so the rating never needs to open job sites.
-- **`Resumes`** (you fill it): `name | discord_user_id | resume_url | active`. `resume_url` is a Google
-  Doc or a PDF in your Drive; `active` TRUE/FALSE.
-- **`Settings`** (optional): a row `ping_threshold | 70` changes the minimum score that pings
-  (default `ping_threshold` in `config.yaml`).
+- **`Resumes`** (you fill it): `name | discord_user_id | profiles | resume_url | active`. `profiles`
+  = the `profiles.yaml` names this person follows, comma-separated (e.g. `Virginia SWE`), blank = all;
+  `resume_url` a Google Doc or a PDF in your Drive; `active` TRUE/FALSE.
+- **`Settings`** (optional): rows `name | value` that override `config.yaml` for the messages:
+  `strong_match_score` (70), `top_matches` (3), `rating_wait_hours` (4), `notify_lookback_days` (3),
+  `notify_list_max` (40).
 
-**Pings** (`python -m jobnoti notify-ratings`): for each active person, every `rated` row where their
-score is at least the threshold and column T does not name them yet goes into **one** message that
-pings only them (`<@id> **Skyler: 4 new jobs match your resume**`), highest score first, one card per
-job with a 🎯 Match field (`Skyler · 82/100 · why`) and Apply buttons. More than 10 jobs: further
-messages of up to 10 cards, without a second ping. A job above the threshold for two people is in
-both messages. After each message, `Name <time>` is added to column T of its rows, so a re-run never
-pings twice; a failed send leaves T alone and the next notify run retries.
+**Messages** (`python -m jobnoti notify-ratings`). For each active person, every new row of a
+profile they follow goes into **one** message that pings only them:
+
+- the **top 3** by their score (`top_matches`) are full cards with a 🎯 Match field (medal, score,
+  Claude's one-sentence reason for *them*) and an Apply button;
+- **every other job** follows as a ranked list: rank, score (⭐ at `strong_match_score` or more),
+  linked title, company, location, workplace, pay. Over `notify_list_max` (40) more: "… and N more in
+  the jobs sheet";
+- the headline counts the jobs, the strong matches and the unrated ones. What does not fit in one
+  Discord message (10 cards / 6,000 characters) continues in further messages without a second ping.
+
+The scores come from the rating task, which runs about 30 minutes before. A job it could not rate
+(`error`), or has not rated `rating_wait_hours` (4) after it was found (the task did not run, say), is
+still sent, with "–" as its score and counted as "not rated", so no job waits on the rating. A
+person whose resume could not be scored sees the job unscored too. Only jobs found in the last
+`notify_lookback_days` (3) are sent, so a person added later does not get the whole backlog.
+
+After each message, `Name <time>` is added to column T of its rows, so a re-run never sends a job
+to the same person twice; a failed send leaves T alone and the next notify run retries. A job of a
+profile two people follow is in both messages, with each one's own score and reason.
 
 ### Setup (one time, ~20 minutes)
 
@@ -106,7 +136,8 @@ pings twice; a failed send leaves T alone and the next notify run retries.
    **Settings → Actions → General → Workflow permissions**: *Read and write*.
 5. **Actions → Job alerts → Run workflow → `setup-sheet`**: creates the `Jobs`, `Resumes` and
    `Settings` tabs with their headers (it never touches a tab that already has data).
-6. **Resumes**: upload them to your Google Drive and fill the `Resumes` tab.
+6. **Resumes**: upload them to your Google Drive and fill the `Resumes` tab, with the profiles each
+   person follows (names from `profiles.yaml`; `python -m jobnoti validate` lists them).
 7. **Claude**: in claude.ai **Settings → Connectors**, connect *Google Sheets* and *Google Drive*. Then
    create the scheduled task with the prompt in [`docs/rating-prompt.md`](docs/rating-prompt.md)
    (sheet id filled in), new session per run, those two connectors, schedule 2:13 PM and 9:13 PM
@@ -114,7 +145,7 @@ pings twice; a failed send leaves T alone and the next notify run retries.
    in this repository: ask it to "create the rating scheduled task from docs/rating-prompt.md".
 8. **First runs**: `test-webhook` (checks Discord), then `run` (seeds silently: the first read only
    records what is already posted; the sheet fills from the next read on). `notify-ratings` can be
-   started by hand any time; it pings nobody twice.
+   started by hand any time; it never sends anyone a job twice.
 
 ### Things to know
 
@@ -125,8 +156,14 @@ pings twice; a failed send leaves T alone and the next notify run retries.
   it for free*). The Claude task runs on your Claude plan: no API bill, but it counts toward the plan's
   usage limits (twice a day, tens of rows per run).
 - **Scores vary a little**: an LLM's scores are not exactly repeatable. The fixed rubric in the prompt
-  keeps them comparable; `rating_status` and `notified` make each row rated once and each person
-  pinged once per job. To re-rate a row, clear its N cell.
+  keeps them comparable; `rating_status` and `notified` make each row rated once and each job sent
+  once per person. To re-rate a row, clear its N cell (before the notify run, or it goes out unscored
+  once it has waited `rating_wait_hours`).
+- **Volume**: everyone gets every job of their profiles, so a broad profile ("Tech 115K+") can mean
+  dozens of jobs per message. The ranking keeps the best on top; narrow the profiles in
+  `profiles.yaml`, or lower `notify_list_max`, if it gets too long.
+- **Two notify runs per slot**: each slot fires at both UTC hours (daylight saving). The first sends
+  what is rated; the second sends only rows rated or found since (usually nothing).
 - **GitHub schedule delays**: scheduled runs often start 10-40 minutes late, hence the hour of slack
   before the rating and the notify run. Each cron fires at both possible UTC hours (daylight saving);
   the one that is not due finds nothing to do.
@@ -209,7 +246,7 @@ generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 | `python -m jobnoti run --dry-run` | the same without sending or saving |
 | `python -m jobnoti run --all-boards` | ignore the twice-daily schedule for one run |
 | `python -m jobnoti setup-sheet` | create the jobs sheet's tabs and headers (needs `GOOGLE_SERVICE_ACCOUNT_JSON`, `JOB_SHEET_ID`) |
-| `python -m jobnoti notify-ratings` | ping each person once with their rated jobs at or above `ping_threshold` |
+| `python -m jobnoti notify-ratings` | send each person one Discord message with their new jobs, top 3 scores as cards |
 | `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
 | `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 

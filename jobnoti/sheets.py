@@ -28,7 +28,7 @@ SETTINGS_TAB = "Settings"
 JOBS_HEADERS = ["job_key", "found_at", "posted", "company", "title", "url", "location", "workplace", "salary",
                 "requirements", "profiles", "category", "description", "rating_status", "best_resume",
                 "best_score", "all_scores", "why", "rated_at", "notified"]
-RESUMES_HEADERS = ["name", "discord_user_id", "resume_url", "active"]
+RESUMES_HEADERS = ["name", "discord_user_id", "profiles", "resume_url", "active"]
 SETTINGS_HEADERS = ["setting", "value"]
 TABS = {JOBS_TAB: JOBS_HEADERS, RESUMES_TAB: RESUMES_HEADERS, SETTINGS_TAB: SETTINGS_HEADERS}
 
