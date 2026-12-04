@@ -20,7 +20,8 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from . import dates
-from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, Notification, NotifyError, _button, embed_chars
+from .notify import (MAX_EMBEDS, MAX_MESSAGE_CHARS, UNKNOWN_CHANNEL, Notification, NotifyError, _button,
+                     embed_chars)
 from .sheets import JOBS_TAB, RESUMES_TAB, SheetClient, col_letter, now_iso, settings
 
 SCORE_RE = re.compile(r"^(.+?)\s*[:=–-]?\s+(\d{1,3})(?:\s*/\s*100)?$|^(.+?)\s*[:=]\s*(\d{1,3})(?:\s*/\s*100)?$")
@@ -79,6 +80,8 @@ class Person:
     name: str
     user_id: str
     profiles: set[str] = field(default_factory=set)  # lower-case profile names; empty = every profile
+    row_number: int = 0    # in the Resumes tab
+    thread_id: str = ""    # their forum thread (discord_threads: true), saved in the Resumes tab
 
     @property
     def key(self) -> str:
@@ -127,25 +130,48 @@ def _table(values: list[list[str]]) -> tuple[list[str], list[dict[str, str]]]:
     return headers, rows
 
 
-def read_people(client: SheetClient, known_profiles: list[str] | None = None, log=print) -> list[Person]:
-    _, rows = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+def read_people(client: SheetClient, known_profiles: list[str] | None = None, log=print,
+                headers_out: list | None = None) -> list[Person]:
+    headers, rows = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+    if headers_out is not None:
+        headers_out[:] = headers
     known = {p.lower() for p in known_profiles or []}
     people = []
-    for r in rows:
+    for number, r in enumerate(rows, start=2):
         name = (r.get("name") or "").strip()
-        uid = re.sub(r"\D", "", r.get("discord_user_id") or "")
+        raw_uid = str(r.get("discord_user_id") or "").strip()
+        uid = re.sub(r"\D", "", raw_uid)
         if not name or ("active" in r and str(r.get("active")).strip() and not _truthy(r.get("active"))):
             continue
         if not uid:
             log(f"  Resumes: {name} has no discord_user_id: not notified")
+            continue
+        if not 17 <= len(uid) <= 20 or re.search(r"[eE][+-]?\d|[.,]", raw_uid):
+            # Typed into the sheet as a number, Google keeps ~15 digits (1.23457E+17): the ID is lost.
+            log(f"  Resumes: {name}'s discord_user_id {raw_uid!r} is not a whole Discord ID (17-20 digits). "
+                "Format column B as Plain text (Format -> Number -> Plain text; setup-sheet does this) "
+                "and paste the ID again: not notified")
             continue
         profiles = _names(r.get("profiles", ""))
         unknown = profiles - known if known else set()
         if unknown:
             log(f"  Resumes: {name} follows unknown profile(s) {', '.join(sorted(unknown))} "
                 f"(profiles.yaml has: {', '.join(known_profiles)})")
-        people.append(Person(name, uid, profiles))
+        thread = re.sub(r"\D", "", r.get("discord_thread_id") or "")
+        people.append(Person(name, uid, profiles, number, thread))
     return people
+
+
+def header_column(client: SheetClient, tab: str, headers: list[str], name: str) -> str:
+    """Column letter of header `name` in `tab`, adding it after the last header when missing."""
+    if name in headers:
+        return col_letter(headers.index(name))
+    while headers and not headers[-1]:
+        headers.pop()
+    col = col_letter(len(headers))
+    client.update([{"range": f"{tab}!{col}1", "values": [[name]]}])
+    headers.append(name)
+    return col
 
 
 def read_rows(client: SheetClient) -> tuple[str, list[Row]]:
@@ -330,26 +356,60 @@ def payload(m: Message, buttons: bool = True) -> dict:
     return body
 
 
-def send(webhook, m: Message) -> None:
+def send(webhook, m: Message, thread_id: str | None = None, thread_name: str | None = None) -> dict:
     """Send one message; if Discord refuses the Apply buttons, again without them."""
     body = payload(m, buttons=getattr(webhook, "buttons", True))
     try:
-        webhook.send_payload(body)
+        return webhook.send_payload(body, thread_id=thread_id, thread_name=thread_name) or {}
     except NotifyError as e:
-        if not (e.permanent and body.get("components")):
+        if not (e.permanent and body.get("components")) or e.code == UNKNOWN_CHANNEL:
             raise
         webhook.buttons = False
-        webhook.send_payload(payload(m, buttons=False))
+        return webhook.send_payload(payload(m, buttons=False), thread_id=thread_id, thread_name=thread_name) or {}
 
 
-def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print) -> dict:
-    """Send each person their digest. Returns counts: people, messages, jobs, failed."""
+class Destination:
+    """Where one person's digest goes: their own webhook (a private channel), else their forum thread
+    on the main webhook (discord_threads: true; created on first use, its id saved in the Resumes tab),
+    else the main webhook's channel."""
+
+    def __init__(self, person: Person, webhook, threads: bool, client: SheetClient, thread_col, log=print):
+        self.person, self.webhook, self.threads, self.client = person, webhook, threads, client
+        self.thread_col, self.log = thread_col, log
+
+    def send(self, m: Message, retry: bool = True) -> None:
+        p = self.person
+        thread_id = p.thread_id if self.threads and p.thread_id else None
+        thread_name = f"{p.name} · new jobs" if self.threads and not thread_id else None
+        try:
+            resp = send(self.webhook, m, thread_id, thread_name)
+        except NotifyError as e:
+            if thread_id and e.code == UNKNOWN_CHANNEL and retry:
+                self.log(f"  {p.name}: their thread is gone; opening a new one")
+                p.thread_id = ""
+                return self.send(m, retry=False)
+            raise
+        if thread_name:
+            p.thread_id = str(resp.get("channel_id") or "")
+            if p.thread_id and self.thread_col:
+                try:
+                    self.client.update([{"range": f"{RESUMES_TAB}!{self.thread_col}{p.row_number}",
+                                         "values": [[p.thread_id]]}])
+                except NotifyError as e:
+                    self.log(f"  {p.name}: thread opened, but saving its id failed ({e}): next run opens another")
+
+
+def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None) -> dict:
+    """Send each person their digest. Returns counts: people, messages, jobs, failed, sent (per person)."""
     now = now or dates.utcnow()
     opts = options(client, cfg, log)
-    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log)
+    headers: list[str] = []
+    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log, headers_out=headers)
+    threads = bool(cfg.get("discord_threads"))
+    thread_col = header_column(client, RESUMES_TAB, headers, "discord_thread_id") if threads and people else None
     col, rows = read_rows(client)
     names = {p.key for p in people}
-    stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0}
+    stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0, "sent": {}}
     log(f"{len(rows)} row(s) in the sheet, {len(people)} active person(s); strong match {opts['strong_match_score']:g}+, "
         f"top {int(opts['top_matches'])} as cards")
     for person in people:
@@ -357,12 +417,14 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print)
         if not picks:
             log(f"  {person.name}: nothing new")
             continue
+        own = (person_hooks or {}).get(person.key)
+        dest = Destination(person, own or webhook, threads and not own, client, thread_col, log)
         stats["people"] += 1
         msgs = build_messages(person, picks, opts, cfg, now)
         sent_jobs = 0
         for m in msgs:
             try:
-                send(webhook, m)
+                dest.send(m)
             except NotifyError as e:
                 stats["failed"] += 1
                 log(f"  {person.name}: send failed ({e}); their remaining jobs are retried next run")
@@ -382,5 +444,7 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print)
                 log(f"  {person.name}: sent, but marking the rows failed ({e}): they may be sent again")
                 break
         stats["jobs"] += sent_jobs
-        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) sent in {len(msgs)} message(s)")
+        stats["sent"][person.name] = sent_jobs
+        where = "own channel" if own else "thread" if dest.threads else "channel"
+        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) sent in {len(msgs)} message(s) ({where})")
     return stats

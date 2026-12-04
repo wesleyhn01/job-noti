@@ -53,12 +53,20 @@ platform's pay fields when it has them, else from the description.
 
 ## Jobs sheet and resume ratings
 
-With `delivery: sheet` (the current setting), twice a day:
+With `delivery: sheet` (the current setting). Two setups, picked by the `RUNNER_LABEL` variable
+(*Running it for free*):
 
 ```
-GitHub Actions  ~1:17 PM / ~8:17 PM ET  read every board → append each new matching posting to the sheet
-Claude task     2:13 PM / 9:13 PM ET    score each new row 0-100 against every resume → write the scores
-GitHub Actions  ~3 PM / ~10 PM ET       per person: ONE Discord message with ALL their new jobs, best first
+Your Mac (RUNNER_LABEL = job-noti; free, unlimited minutes) — every hour at :17
+  read Greenhouse/Lever/Ashby/… (every hour) + Workday first pages (every hour)
+       + every Workday/Eightfold/Workable board in full at 1 PM and 8 PM ET → append new postings to the sheet
+  Claude task  8:43, 11:43 AM, 2:43, 5:43, 8:43 PM ET   summarize changed resumes, score the new rows
+  digest       first hourly run after 9 AM, noon, 3, 6, 9 PM ET (digest_times): ONE message per person
+
+GitHub's runners (no RUNNER_LABEL; 2,000 free minutes a month) — twice a day
+  ~1:17 PM / ~8:17 PM ET  read every board → append each new matching posting to the sheet
+  2:13 PM / 9:13 PM ET    Claude task: summarize changed resumes, score each new row 0-100 per person
+  ~3 PM / ~10 PM ET       per person: ONE Discord message with ALL their new jobs, best first
 ```
 
 Discord is where people look; the sheet is the backup and the place the scores live. Every posting
@@ -90,12 +98,29 @@ profile on Discord, whatever its score: the score decides the order, not whether
   `job_key` is unique (`ats/board#id`); a row is never added twice. N is blank for a new row, `rated`
   or `error` after the Claude task. The description (cut at 45,000 characters, `description_max_chars`)
   is there so the rating never needs to open job sites.
-- **`Resumes`** (you fill it): `name | discord_user_id | profiles | resume_url | active`. `profiles`
-  = the `profiles.yaml` names this person follows, comma-separated (e.g. `Virginia SWE`), blank = all;
-  `resume_url` a Google Doc or a PDF in your Drive; `active` TRUE/FALSE.
+- **`Resumes`**: `name | discord_user_id | profiles | resume_url | active | preferences |
+  discord_thread_id | summary | summary_updated`. You fill the first six: `profiles` = the
+  `profiles.yaml` names this person follows, comma-separated (e.g. `Virginia SWE`), blank = all;
+  `resume_url` a Google Doc or a PDF in your Drive; `active` TRUE/FALSE; `preferences` free text the
+  scores respect ("no on-site; open to Austin; prefer security over IT support"). Actions writes
+  `discord_thread_id` (forum mode, below); the Claude task writes `summary` and `summary_updated`.
+  `setup-sheet` formats the two id columns as plain text: typed as a number, Google keeps ~15 digits
+  and a Discord id is lost (a run that sees one says so and skips that person).
 - **`Settings`** (optional): rows `name | value` that override `config.yaml` for the messages:
   `strong_match_score` (70), `top_matches` (3), `rating_wait_hours` (4), `notify_lookback_days` (3),
   `notify_list_max` (40).
+- **`Stats`** (added by the first run): one row per run: runner, job seconds, billed minutes, boards
+  read and failing, new postings, rows added, jobs sent per person. `python -m jobnoti stats` (or
+  **Run workflow → `stats`**) summarizes it: minutes this month and the projection, runs, finds, and
+  each person's score spread. The daily health alert warns when GitHub-hosted minutes head past 90%
+  of `actions_minutes_limit` (2,000).
+
+**Resume summaries.** Each rating run first checks every active resume's modified time in Drive; a
+new or changed resume is read once and condensed into `summary` (target roles, years and level,
+skills, certifications, degree, clearance/authorization, location, highlights; ≤1,500 characters).
+Scoring then works from the summary and `preferences`, which is faster, uses less of the Claude
+plan, and keeps scores consistent from run to run. Edit a resume and the next run re-summarizes it;
+clear a `summary` cell to force it.
 
 **Messages** (`python -m jobnoti notify-ratings`). For each active person, every new row of a
 profile they follow goes into **one** message that pings only them:
@@ -113,6 +138,19 @@ The scores come from the rating task, which runs about 30 minutes before. A job 
 still sent, with "–" as its score and counted as "not rated", so no job waits on the rating. A
 person whose resume could not be scored sees the job unscored too. Only jobs found in the last
 `notify_lookback_days` (3) are sent, so a person added later does not get the whole backlog.
+
+**Where the messages go** (most private first):
+
+1. `DISCORD_PERSON_WEBHOOKS` secret, JSON `{"Alex": "<webhook url>", …}`: each named person's digest
+   goes to their own channel (make a private channel per person that only they and you can see,
+   **Edit channel → Integrations → Webhooks → New webhook**). Truly private.
+2. `discord_threads: true` in `config.yaml`, with `DISCORD_WEBHOOK_URL` a **forum** channel's webhook:
+   each person gets one post, "Alex · new jobs", that every digest adds to (Discord follows it for
+   them; the id is kept in `discord_thread_id`, and a deleted post is recreated). Tidy, but everyone
+   who sees the forum can read every post. Status messages go to a "job-noti status" post.
+3. Otherwise everything goes to the one channel, each message pinging only its person.
+
+Discord webhooks cannot create private threads, hence option 1 for privacy.
 
 After each message, `Name <time>` is added to column T of its rows, so a re-run never sends a job
 to the same person twice; a failed send leaves T alone and the next notify run retries. A job of a
@@ -140,8 +178,9 @@ profile two people follow is in both messages, with each one's own score and rea
    person follows (names from `profiles.yaml`; `python -m jobnoti validate` lists them).
 7. **Claude**: in claude.ai **Settings → Connectors**, connect *Google Sheets* and *Google Drive*. Then
    create the scheduled task with the prompt in [`docs/rating-prompt.md`](docs/rating-prompt.md)
-   (sheet id filled in), new session per run, those two connectors, schedule 2:13 PM and 9:13 PM
-   Eastern (`CRON_TZ=America/New_York 13 14,21 * * *`). Claude can create it for you from a session
+   (sheet id filled in), new session per run, those two connectors, on the schedule that file gives
+   for your setup (Mac: 8:43, 11:43 AM, 2:43, 5:43, 8:43 PM; GitHub's runners: 2:13 and 9:13 PM
+   Eastern). Claude can create it for you from a session
    in this repository: ask it to "create the rating scheduled task from docs/rating-prompt.md".
 8. **First runs**: `test-webhook` (checks Discord), then `run` (seeds silently: the first read only
    records what is already posted; the sheet fills from the next read on). `notify-ratings` can be
@@ -149,12 +188,13 @@ profile two people follow is in both messages, with each one's own score and rea
 
 ### Things to know
 
-- **Latency**: a posting reaches you up to ~12 h after it goes up plus ~2 h for rating and the
-  notify run (twice-daily reads), instead of within the hour. That buys the free private minutes and
-  one grouped ping per person.
-- **Cost**: Actions ≈ 1,400-1,650 of the 2,000 free private minutes a month (estimate, see *Running
-  it for free*). The Claude task runs on your Claude plan: no API bill, but it counts toward the plan's
-  usage limits (twice a day, tens of rows per run).
+- **Latency**: on the Mac, a posting reaches you at the next digest (at most ~3 h, ~12 h overnight)
+  after the hourly read that finds it; Workday/Eightfold/Workable full reads are twice a day, with
+  Workday first pages hourly. On GitHub's runners: up to ~12 h plus ~2 h for rating and notify.
+- **Cost**: the Mac costs no minutes; GitHub's runners ≈ 1,400-1,650 of the 2,000 free private minutes
+  a month (the `Stats` tab tracks the real figure). The Claude task runs on your Claude plan: no API
+  bill, but it counts toward the plan's usage limits (5 runs a day on the Mac, 2 otherwise; resume
+  summaries keep each run short).
 - **Scores vary a little**: an LLM's scores are not exactly repeatable. The fixed rubric in the prompt
   keeps them comparable; `rating_status` and `notified` make each row rated once and each job sent
   once per person. To re-rate a row, clear its N cell (before the notify run, or it goes out unscored
@@ -162,8 +202,9 @@ profile two people follow is in both messages, with each one's own score and rea
 - **Volume**: everyone gets every job of their profiles, so a broad profile ("Tech 115K+") can mean
   dozens of jobs per message. The ranking keeps the best on top; narrow the profiles in
   `profiles.yaml`, or lower `notify_list_max`, if it gets too long.
-- **Two notify runs per slot**: each slot fires at both UTC hours (daylight saving). The first sends
-  what is rated; the second sends only rows rated or found since (usually nothing).
+- **Two notify runs per slot** (GitHub's runners): each slot fires at both UTC hours (daylight
+  saving). The first sends what is rated; the second sends only rows rated or found since (usually
+  nothing). On the Mac each digest time is sent once (`digest_done` in the state).
 - **GitHub schedule delays**: scheduled runs often start 10-40 minutes late, hence the hour of slack
   before the rating and the notify run. Each cron fires at both possible UTC hours (daylight saving);
   the one that is not due finds nothing to do.
@@ -246,7 +287,8 @@ generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 | `python -m jobnoti run --dry-run` | the same without sending or saving |
 | `python -m jobnoti run --all-boards` | ignore the twice-daily schedule for one run |
 | `python -m jobnoti setup-sheet` | create the jobs sheet's tabs and headers (needs `GOOGLE_SERVICE_ACCOUNT_JSON`, `JOB_SHEET_ID`) |
-| `python -m jobnoti notify-ratings` | send each person one Discord message with their new jobs, top 3 scores as cards |
+| `python -m jobnoti notify-ratings [--due-only --state state/state.json]` | send each person one Discord message with their new jobs, top 3 scores as cards (`--due-only`: only when a `digest_times` slot has passed since the last digest) |
+| `python -m jobnoti stats [--days 7] [--markdown]` | minutes this month, runs, finds, scores per person, from the `Stats` and `Jobs` tabs |
 | `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
 | `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 
@@ -358,9 +400,8 @@ runners (job-board-aggregator reports challenges for most of their requests sinc
 whether it does for you shows on the first real run.
 
 **1. Public repository + GitHub-hosted runners.** Public repositories get unlimited free Actions
-minutes, so hourly runs with Workday quick checks (`cron: "17 * * * *"` in the workflow,
-`quick_check: [workday]`, and `platforms: [workday, eightfold, workable]` under `twice_daily`) cost
-nothing. If
+minutes, so hourly runs cost nothing: set `RUNNER_LABEL` = `ubuntu-latest` (the hourly cron then
+runs on GitHub's runners) and `quick_check_on_github_hosted: true` for hourly Workday first pages. If
 Workday blocks the runner, the run notices: after 5 Workday boards in a row answer with a bot
 challenge, its other boards are skipped for that run (`blocked_platform_limit`), so a block costs
 about 5 requests per run instead of 430, and every other platform carries on as usual. The run log
@@ -369,17 +410,24 @@ daily health alert says so. Then switch to option 2. Trade-off: `profiles.yaml` 
 branch (which companies and postings you follow) are public; the webhook URL and user ids are not,
 they are secrets.
 
-**2. Self-hosted runner: free, and the fix when Workday blocks GitHub.** The same workflow runs on a
-computer of yours that stays on (a desktop, an old laptop, a Raspberry Pi), from your home address,
-which Workday does not block, and its minutes are free on public and private repositories alike.
+**2. Self-hosted runner on your Mac: free, unlimited, and the fix when Workday blocks GitHub.** The
+same workflow runs on your Mac, from your home address (which Workday does not block), every hour,
+with no minute limit on public or private repositories.
 
-1. **Settings → Actions → Runners → New self-hosted runner**, pick the machine's OS and run the
-   commands shown there; then install it as a service so it survives reboots (Linux/macOS:
-   `sudo ./svc.sh install && sudo ./svc.sh start`).
-2. Make Python 3.12 available on it (`actions/setup-python` installs it on most Linux/macOS/Windows
-   machines; otherwise install it yourself).
-3. Add the repository variable **Settings → Secrets and variables → Actions → Variables**
-   `RUNNER_LABEL` = `self-hosted`. Delete the variable to go back to GitHub's runners.
+1. On the Mac, in a clone of this repository: `scripts/setup-mac-runner.sh`. It installs Apple's
+   command-line tools and Python 3.12 (Homebrew) if missing, downloads GitHub's runner and checks its
+   published SHA-256, asks for the registration token (**Settings → Actions → Runners → New
+   self-hosted runner**, the value after `--token`), registers it with the label `job-noti`, starts it
+   as a login service, and offers to stop the Mac sleeping while on the power adapter.
+2. **Settings → Secrets and variables → Actions → Variables**: `RUNNER_LABEL` = `job-noti`. From the
+   next hour the hourly cron runs on the Mac and the GitHub-hosted crons are skipped (costing nothing);
+   delete the variable to go back to GitHub's runners.
+3. Move the Claude rating task to the Mac schedule in `docs/rating-prompt.md`.
+
+`scripts/setup-mac-runner.sh --status` shows whether it runs; `--uninstall` removes it. The workflow
+keeps a virtualenv in `~/.job-noti` (rebuilt only when `requirements.txt` changes). The Mac must be
+awake: a closed lid sleeps unless an external display is attached. Other machines (Linux, a
+Raspberry Pi) work too: register a runner with GitHub's commands and the label you put in `RUNNER_LABEL`.
 
 While the machine is off, runs wait for it (and are dropped after a day); the next run catches up,
 since each read reports everything since the previous one. The workflow only runs on its schedule
@@ -387,10 +435,11 @@ and when you start it, never on pull requests, so strangers cannot run code on y
 it; on a public repository still keep *Settings → Actions → General* requiring approval before fork
 pull request workflows run for outside contributors (the strictest option), or make the repository private.
 
-**3. Private repository + GitHub-hosted runners: the current setup.** Keeps your profiles private;
-the Free plan includes 2,000 Actions minutes a month (each job rounded up to the minute; check your
-plan). So every platform is read only at 1 PM and 8 PM Eastern (`schedules.twice_daily.platforms:
-["*"]`, no quick checks) and the workflow fires only around those times:
+**3. Private repository + GitHub-hosted runners: the default without `RUNNER_LABEL`.** Keeps your
+profiles private; the Free plan includes 2,000 Actions minutes a month (each job rounded up to the
+minute; check your plan). So the workflow reads only around 1 PM and 8 PM Eastern (every board is
+due then: the fast platforms because they are read each run, Workday/Eightfold/Workable by
+`schedules.twice_daily`; no quick checks, `quick_check_on_github_hosted: false`):
 
 | Job | Runs a day | Minutes each | Per day |
 |---|---|---|---|
@@ -400,10 +449,10 @@ plan). So every platform is read only at 1 PM and 8 PM Eastern (`schedules.twice
 
 About **45-55 minutes a day, ~1,400-1,650 a month** (estimate; **Settings → Billing** shows the real
 figure). If it runs close to 2,000, set `workday_deep_reads_per_run: 50` first. A read that runs out
-of time (`run_budget_minutes`) leaves the rest due for the run an hour later. If Workday blocks
+of time (`run_budget_minutes`) leaves the rest due for the next read. If Workday blocks
 GitHub's runners, the cutoff of option 1 applies (cheap), but Workday jobs then only come back with
-option 2. Going back to hourly reads (`cron: "17 * * * *"`, `quick_check: [workday]`) costs about
-4,000-5,000 minutes a month. (Private + option 2 has no minute limit.)
+option 2. Hourly reads on GitHub's runners (`RUNNER_LABEL` = `ubuntu-latest`) would
+cost about 4,000-5,000 minutes a month. (Private + option 2 has no minute limit.)
 
 **4. No GitHub Actions: a scheduled job on your own machine.** The program runs anywhere with Python
 3.12; the state then stays in `state/state.json` on that machine instead of the `state` branch.
@@ -438,8 +487,8 @@ Pull the repository now and then for updates. On Windows, Task Scheduler does th
 - Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).
 - GitHub may delay scheduled runs, and disables schedules in public repos after 60 days without
   repository activity (re-enable in the Actions tab).
-- **Actions minutes on a private repository**: about 4,000-5,000 a month as configured, over the
-  Free plan's 2,000; see *Running it for free*, option 3.
+- **Actions minutes on a private repository**: ~1,400-1,650 a month on GitHub's runners as
+  configured (the `Stats` tab and `stats` command track it); none on the Mac.
 
 ## Tests
 

@@ -56,6 +56,10 @@ DEFAULTS = {
     "delivery": "discord",
     "sheet_rows_per_append": 100,
     "description_max_chars": 45000,
+    "discord_threads": False,
+    "actions_minutes_limit": 2000,
+    "digest_times": ["09:00", "12:00", "15:00", "18:00", "21:00"],
+    "quick_check_on_github_hosted": False,
     "strong_match_score": 70,
     "top_matches": 3,
     "rating_wait_hours": 4,
@@ -116,6 +120,11 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
             raise ConfigError(f"config.yaml: schedule '{name}' needs times like [\"13:00\", \"20:00\"]") from None
     if cfg["alert_layout"] not in ("fields", "lines"):
         raise ConfigError(f"config.yaml: alert_layout must be fields or lines, got {cfg['alert_layout']!r}")
+    try:
+        if not parse_times(cfg["digest_times"]):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise ConfigError('config.yaml: digest_times needs times like ["09:00", "15:00"]') from None
     if cfg["delivery"] not in ("discord", "sheet"):
         raise ConfigError(f"config.yaml: delivery must be discord or sheet, got {cfg['delivery']!r}")
     for key in ("strong_match_score", "top_matches", "rating_wait_hours", "notify_lookback_days", "notify_list_max"):

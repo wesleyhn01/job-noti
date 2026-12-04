@@ -7,6 +7,7 @@ delays or skips a run, and a board the run had no time for is still due on the n
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -35,9 +36,28 @@ def last_slot(now: datetime, times: list[dtime], tz: ZoneInfo) -> datetime:
     raise ValueError("schedule has no times")
 
 
+def on_github_hosted() -> bool:
+    """The workflow sets JOBNOTI_RUNNER to `runner.environment` (github-hosted / self-hosted)."""
+    return os.environ.get("JOBNOTI_RUNNER", "").strip().lower() == "github-hosted"
+
+
+def next_slot(now: datetime, times: list[dtime], tz: ZoneInfo) -> datetime:
+    """First scheduled time after `now` (aware)."""
+    local = now.astimezone(tz)
+    for days in range(0, 3):
+        day = (local + timedelta(days=days)).date()
+        for t in times:
+            slot = datetime.combine(day, t, tzinfo=tz)
+            if slot > local:
+                return slot
+    raise ValueError("schedule has no times")
+
+
 class Scheduler:
     def __init__(self, cfg: dict):
         self.tz = ZoneInfo(cfg["timezone"])
+        # Quick checks need a run every hour: free on your own machine, too many minutes on GitHub's.
+        self.quick_enabled = bool(cfg.get("quick_check_on_github_hosted", False)) or not on_github_hosted()
         self.schedules: dict[str, list[dtime]] = {}
         self.by_platform: dict[str, str] = {}
         self.quick: dict[str, set[str]] = {}  # schedule -> platforms checked on page 1 between its times
@@ -58,7 +78,7 @@ class Scheduler:
         """Between its scheduled reads, the board gets a cheap first-page check on every run."""
         name = self.schedule_of(board)
         quick = self.quick.get(name, set())
-        return name != EVERY_RUN and (board.ats in quick or "*" in quick)
+        return self.quick_enabled and name != EVERY_RUN and (board.ats in quick or "*" in quick)
 
     def is_due(self, board, last_checked: str | None, now: datetime) -> bool:
         name = self.schedule_of(board)

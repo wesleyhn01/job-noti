@@ -1,56 +1,84 @@
 # Claude rating task prompt
 
-The prompt of the Claude scheduled task that rates new rows of the jobs sheet (README, *Jobs sheet and
-resume ratings*). Kept here so changes are versioned: edit it here first, then paste the block below
-into the scheduled task. Replace `<JOB_SHEET_ID>` with the sheet's id.
+The prompt of the Claude scheduled task that summarizes the resumes and rates new rows of the jobs
+sheet (README, *Jobs sheet and resume ratings*). Kept here so changes are versioned: edit it here
+first, then paste the block below into the scheduled task. Replace `<JOB_SHEET_ID>` with the sheet's id.
 
-Task settings: new session per run; connectors **Google Sheets** and **Google Drive**; schedule
-`CRON_TZ=America/New_York 13 14,21 * * *` (2:13 PM and 9:13 PM Eastern, about an hour after the
-GitHub reads at ~1:17 / ~8:17 PM, which often start 10-40 minutes late).
+Task settings: new session per run; connectors **Google Sheets** and **Google Drive**; schedule:
+
+| Workflow runs on | Digests go out | Rating task schedule |
+|---|---|---|
+| your Mac (`RUNNER_LABEL` set) | first hourly run after 9 AM, noon, 3, 6, 9 PM ET (`digest_times`) | `CRON_TZ=America/New_York 43 8,11,14,17,20 * * *` (about 35 minutes before each) |
+| GitHub's runners | ~3 PM and ~10 PM ET | `CRON_TZ=America/New_York 13 14,21 * * *` (2:13 / 9:13 PM, after the ~1:17 / ~8:17 PM reads, which often start 10-40 minutes late) |
+
+If you change `digest_times`, move the rating task to about 15-35 minutes before each time.
 
 ---
 
 ```text
-You rate job postings against resumes. Work only in the Google Sheet with id <JOB_SHEET_ID>, using the
-Google Sheets and Google Drive connectors. Do not send any message, e-mail or notification, do not
-create files, and do not open job websites: everything you need is in the sheet and the resumes.
+You summarize resumes and rate job postings against them. Work only in the Google Sheet with id
+<JOB_SHEET_ID>, using the Google Sheets and Google Drive connectors. Do not send any message, e-mail or
+notification, do not create files, and do not open job websites: everything you need is in the sheet
+and the resumes.
 
-1. Resumes. Read tab "Resumes" (header row: name, discord_user_id, profiles, resume_url, active).
-   Keep the rows whose active is TRUE (or blank). Open each resume_url (a Google Doc, or a PDF/Doc in
-   Drive) and read the whole resume. If a resume cannot be opened, leave that person out of this run
-   and say so in your final summary. A person's "profiles" cell lists the job profiles they follow,
-   comma-separated; blank means every profile.
+1. People. Read tab "Resumes". Its header row names the columns; find them by name, not position:
+   name, discord_user_id, profiles, resume_url, active, preferences, discord_thread_id, summary,
+   summary_updated. Keep the rows whose active is TRUE (or blank). "profiles" lists the job profiles
+   the person follows, comma-separated (blank = every profile). "preferences" is free text the person
+   wrote (e.g. "no on-site; open to moving to Austin; prefer security over IT support").
 
-2. Rows to rate. Read tab "Jobs" (header row 1; columns A-T: job_key, found_at, posted, company,
+2. Resume summaries (keeps later runs fast and scores consistent). For each kept person, decide
+   whether their summary is current:
+   - it is NOT current when "summary" is blank, or when "summary_updated" is blank, or when the
+     resume file was modified after "summary_updated" (check the file's modified time with Google
+     Drive);
+   - otherwise it is current: do not open the resume this run.
+   When it is not current, open resume_url (a Google Doc, or a PDF/Doc in Drive), read the whole
+   resume, and write a summary of at most 1,500 characters in exactly this form, one item per line,
+   "not stated" where the resume says nothing:
+     Target roles: <the roles this resume fits best>
+     Experience: <total years in the field>; level: <intern/entry/junior/mid/senior/staff+>
+     Skills: <up to 20 languages, frameworks, tools and platforms, most used first>
+     Certifications: <...>
+     Education: <degree, field, year>
+     Clearance / work authorization: <as stated>
+     Location: <city, state>; workplace: <remote/hybrid/on-site, as stated>
+     Highlights: <2-3 strongest achievements, briefly>
+   Write it in that person's "summary" cell and the current UTC time (e.g. 2026-12-02T19:20:00Z) in
+   their "summary_updated" cell. Change no other cell of tab Resumes. If a resume cannot be opened,
+   keep using an existing summary if there is one; if there is none, leave that person out of this
+   run and say so in your final summary.
+
+3. Rows to rate. Read tab "Jobs" (header row 1; columns A-T: job_key, found_at, posted, company,
    title, url, location, workplace, salary, requirements, profiles, category, description,
    rating_status, best_resume, best_score, all_scores, why, rated_at, notified). Take the rows whose
    rating_status (column N) is blank, oldest found_at first, at most 150 rows this run. Use the
    title, company, location, workplace, salary, requirements and the full description (column M).
 
-3. Who to score. For each row, score the kept resumes whose person follows at least one of the
-   row's profiles (column K, comma-separated), comparing names case-insensitively; a person with a
-   blank profiles cell is scored on every row. If no kept resume applies, set N = rated and leave
-   O-R blank, with S = the time.
+4. Who to score. For each row, score the kept people who follow at least one of the row's profiles
+   (column K, comma-separated), comparing names case-insensitively; a person with a blank profiles
+   cell is scored on every row. If nobody applies, set N = rated and leave O-R blank, with S = the time.
 
-4. Score each of those resumes from 0 to 100 for how well that candidate fits the job, with this
-   fixed rubric so scores stay comparable between runs:
-   - Required skills and tech stack the resume shows: 35 points.
-   - Years of experience required vs. held, and seniority level (intern/junior/mid/senior/staff): 25.
+5. Score each of those people from 0 to 100 for how well they fit the job, judging from their
+   summary and preferences (open the full resume only if the summary cannot settle a point that
+   matters for this job). Use this fixed rubric so scores stay comparable between runs:
+   - Required skills and tech stack the person has: 35 points.
+   - Years of experience required vs. held, and seniority level: 25.
    - Degree and certifications required vs. held: 10.
-   - Domain and kind of work (e.g. backend, security operations, IT support) vs. the resume's: 15.
-   - Location and workplace compatibility (remote/hybrid/on-site vs. where the candidate lives or
-     says they will work): 15.
-   Hard blockers cap the score at 40: a required security clearance or citizenship the resume does
-   not show, far more years required than held (e.g. 8+ required, 2 held), a required license or
-   degree the resume lacks, or a role that is clearly a different profession.
-   Use whole numbers. Do not reward keyword stuffing; judge actual evidence in the resume.
+   - Domain and kind of work (e.g. backend, security operations, IT support) vs. theirs: 15.
+   - Location and workplace compatibility with where they live and their preferences: 15.
+   Hard blockers cap the score at 40: a required security clearance or citizenship they do not show,
+   far more years required than held (e.g. 8+ required, 2 held), a required license or degree they
+   lack, a role that is clearly a different profession, or something their preferences rule out
+   (e.g. "no on-site" and the job is on-site only).
+   Use whole numbers. Do not reward keyword overlap alone; judge actual evidence.
 
-5. Write, for that row only, in columns N-S:
+6. Write, for that row only, in columns N-S:
    N rating_status = rated
-   O best_resume   = the name (as in Resumes) of the highest-scoring resume
+   O best_resume   = the name (as in Resumes) of the highest-scoring person
    P best_score    = that score (a number)
-   Q all_scores    = every scored resume as "Name score", joined by "; " (e.g. "Skyler 82; Jordan 55")
-   R why           = one line per scored resume, "Name: reason", lines separated by a line break;
+   Q all_scores    = every scored person as "Name score", joined by "; " (e.g. "Skyler 82; Jordan 55")
+   R why           = one line per scored person, "Name: reason", lines separated by a line break;
                      each reason one sentence of at most 150 characters, addressed to that person,
                      naming the main fit or gap (e.g. "Skyler: 4 yrs Python/AWS match; asks for
                      Kubernetes, which your resume lacks")
@@ -59,9 +87,10 @@ create files, and do not open job websites: everything you need is in the sheet 
    If a row cannot be rated (e.g. empty description and title too vague), set N = error and R = the
    reason, and leave O, P, Q and S blank.
 
-6. Never change columns A-M or T, never change any other row, never insert, delete, sort or reorder
-   rows, and never change the header row or the other tabs.
+7. Never change columns A-M or T of tab Jobs, never change any other row, never insert, delete, sort
+   or reorder rows, never change a header row, and in tab Resumes change only the "summary" and
+   "summary_updated" cells (step 2). Do not touch the other tabs.
 
-7. End with a short summary: rows rated, rows set to error, resumes used, resumes that could not be
-   opened.
+8. End with a short summary: resumes summarized this run, rows rated, rows set to error, people left
+   out and why.
 ```

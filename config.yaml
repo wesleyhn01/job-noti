@@ -18,6 +18,13 @@ top_matches: 3               # this many best-scoring jobs are full cards with C
 rating_wait_hours: 4         # a job the rating task has not scored this long after it was found is sent unscored
 notify_lookback_days: 3      # only jobs found this recently (a person added later is not sent the whole backlog)
 notify_list_max: 40          # list at most this many more jobs per digest; the rest: "… and N more in the jobs sheet"
+# Where each person's digest goes. false: the webhook's channel (one shared channel). true: the webhook
+# is on a FORUM channel and each person gets their own post (thread) in it, opened on first use (its id
+# is saved in the Resumes tab, column discord_thread_id); alerts and health messages go to a
+# "job-noti status" post. Anyone who can see the forum can read every post: for truly private
+# delivery give each person a private channel with its own webhook, in the DISCORD_PERSON_WEBHOOKS
+# secret ({"Alex": "https://discord.com/api/webhooks/..."}), which wins over this setting.
+discord_threads: false
 
 # --- Discord ----------------------------------------------------------------------------------
 # Users pinged in each alert unless a profile sets its own `mention` (Discord user ids: Settings >
@@ -39,6 +46,7 @@ salary_colors:            # yearly USD pay (mid of the range) -> colour; no pay 
 # for health_board_days or more, and alerts Discord kept refusing. It pings nobody. It goes to the
 # DISCORD_HEALTH_WEBHOOK_URL secret if set (e.g. a #job-noti-status channel), else to the main webhook.
 health_alert: true
+actions_minutes_limit: 2000  # GitHub-hosted minutes in your plan: the health alert warns when a month is on track for 90%+
 health_board_days: 3
 health_alert_hours: 24
 
@@ -216,26 +224,35 @@ skills:
   - VMware
 
 # --- Polling schedule ---------------------------------------------------------------------
-# Boards of the platforms listed under a schedule are fetched only at the first run after each of its
-# times (in `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT). `platforms: ["*"]` = every platform
-# not listed under another schedule. Each read reports everything that appeared since the previous read
-# (postings are found by id, not by time window). 13:00 + 20:00 gave about the shortest wait from
-# posting to alert for 4,940 title-matching postings (last 60 days, 305 companies, Nov 2026): postings
-# go live mostly 10 AM-7 PM Eastern, peaking noon-4 PM. See README, "Polling schedule".
-# Everything is read twice a day so the workflow fits GitHub's 2,000 free minutes of a private repo
-# (README, "Running it for free"); the workflow fires at both possible UTC hours of each time (daylight
-# saving), and the run that is not due finds nothing to read. A run out of time leaves the rest due for
-# the next one, an hour later.
+# Platforms listed under a schedule are read only at the first run after each of its times (in
+# `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT); every other platform (Greenhouse, Ashby,
+# Lever, SmartRecruiters, ...: fast, ~2-3 minutes for all ~480 boards) is read on EVERY run.
+# How often runs happen depends on where the workflow runs (README, "Running it for free"):
+# - your own machine (repository variable RUNNER_LABEL set): every hour, so fast platforms hourly;
+# - GitHub's runners: 4 runs a day around 1 PM and 8 PM (both UTC hours, for daylight saving).
+# Each read reports everything that appeared since the previous read (postings are found by id, not
+# by time window). 13:00 + 20:00 gave about the shortest wait from posting to alert for 4,940
+# title-matching postings (last 60 days, 305 companies, Nov 2026): postings go live mostly 10 AM-7 PM
+# Eastern, peaking noon-4 PM. `platforms: ["*"]` = every platform not listed under another schedule.
 # A single board can override this in companies.yaml with `schedule: every_run` or
 # `schedule: twice_daily`. `python -m jobnoti run --all-boards` ignores schedules for one run.
 schedules:
   twice_daily:
     times: ["13:00", "20:00"]
-    platforms: ["*"]
+    platforms: [workday, eightfold, workable]   # these rate-limit or block frequent clients
     # Between those times, every run reads just the first page (20 newest postings) of each site of
-    # these platforms (e.g. [workday]: about 1 request per Workday board per run). Off: with only the
-    # twice-daily workflow runs there is no run in between.
-    quick_check: []
+    # these platforms: about 1 request per Workday board per run, so new Workday postings show up
+    # within about an hour. A blocked check stops the rest for that run; it never counts as the
+    # scheduled read. Only on your own machine (hourly runs, free minutes) unless
+    # quick_check_on_github_hosted is true.
+    quick_check: [workday]
+quick_check_on_github_hosted: false
+
+# Digests (notify-ratings) on hourly runs: sent at the first run after each of these times (Eastern),
+# never in between, so people get a few grouped messages a day and none overnight. Schedule the
+# Claude rating task ~15 minutes before each (README). On GitHub's runners the workflow sends them
+# at ~3 PM and ~10 PM instead.
+digest_times: ["09:00", "12:00", "15:00", "18:00", "21:00"]
 
 # --- Fetching ---------------------------------------------------------------------------------
 workers: 16                 # boards fetched in parallel (shared by every platform not listed below)

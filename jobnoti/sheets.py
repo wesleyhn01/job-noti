@@ -28,7 +28,9 @@ SETTINGS_TAB = "Settings"
 JOBS_HEADERS = ["job_key", "found_at", "posted", "company", "title", "url", "location", "workplace", "salary",
                 "requirements", "profiles", "category", "description", "rating_status", "best_resume",
                 "best_score", "all_scores", "why", "rated_at", "notified"]
-RESUMES_HEADERS = ["name", "discord_user_id", "profiles", "resume_url", "active"]
+# You fill name..preferences; Actions writes discord_thread_id; the Claude task writes the summary columns.
+RESUMES_HEADERS = ["name", "discord_user_id", "profiles", "resume_url", "active", "preferences",
+                   "discord_thread_id", "summary", "summary_updated"]
 SETTINGS_HEADERS = ["setting", "value"]
 TABS = {JOBS_TAB: JOBS_HEADERS, RESUMES_TAB: RESUMES_HEADERS, SETTINGS_TAB: SETTINGS_HEADERS}
 
@@ -164,8 +166,9 @@ class SheetClient:
         return [s["properties"]["title"] for s in meta.get("sheets") or []]
 
     def ensure_tabs(self, tabs: dict[str, list[str]], log=print) -> list[str]:
-        """Create missing tabs, each with its header row frozen; write headers into an empty row 1.
-        Never touches a tab that already has data. Returns what it did, for the log."""
+        """Create missing tabs, each with its header row frozen; write headers into an empty row 1, and
+        add headers a tab lacks after its last one (a newer version's columns). Never moves, renames or
+        clears anything. Returns what it did, for the log."""
         done = []
         existing = set(self.tab_titles())
         missing = [t for t in tabs if t not in existing]
@@ -174,10 +177,34 @@ class SheetClient:
                 {"addSheet": {"properties": {"title": t, "gridProperties": {"frozenRowCount": 1}}}} for t in missing]})
             done += [f"created tab {t}" for t in missing]
         for t, headers in tabs.items():
-            if not self.get_values(f"{t}!1:1"):
+            row1 = (self.get_values(f"{t}!1:1") or [[]])[0]
+            if not row1:
                 self.update([{"range": f"{t}!A1", "values": [headers]}])
                 done.append(f"wrote headers of {t}")
+                continue
+            have = {str(h).strip().lower() for h in row1}
+            missing = [h for h in headers if h not in have]
+            if missing:
+                self.update([{"range": f"{t}!{col_letter(len(row1))}1", "values": [missing]}])
+                done.append(f"added column(s) {', '.join(missing)} to {t}")
         return done
+
+
+    def text_columns(self, tab: str, names: list[str]) -> list[str]:
+        """Format the named columns of `tab` (below the header) as Plain text, so an ID typed into the
+        sheet stays a string (as a number, Google keeps ~15 digits and a Discord ID is lost)."""
+        meta = self.request("GET", "", params={"fields": "sheets.properties"})
+        sheet_id = next((s["properties"].get("sheetId", 0) for s in meta.get("sheets") or []
+                         if s["properties"]["title"] == tab), None)
+        row1 = [str(h).strip().lower() for h in (self.get_values(f"{tab}!1:1") or [[]])[0]]
+        cols = [(n, row1.index(n)) for n in names if n in row1]
+        if sheet_id is None or not cols:
+            return []
+        self.request("POST", ":batchUpdate", body={"requests": [{"repeatCell": {
+            "range": {"sheetId": sheet_id, "startRowIndex": 1, "startColumnIndex": i, "endColumnIndex": i + 1},
+            "cell": {"userEnteredFormat": {"numberFormat": {"type": "TEXT"}}},
+            "fields": "userEnteredFormat.numberFormat"}} for _, i in cols]})
+        return [n for n, _ in cols]
 
 
 def _error_message(resp) -> str:

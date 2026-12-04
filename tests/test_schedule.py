@@ -89,16 +89,25 @@ class WildcardTest(unittest.TestCase):
         self.assertEqual(s.schedule_of(Board("x", "lever", "y")), "hourly")
         self.assertEqual(s.schedule_of(Board("x", "ashby", "y", schedule="every_run")), "every_run")
 
-    def test_shipped_config_and_workflow_cron_read_twice_a_day_all_year(self):
-        """The workflow fires at both UTC hours of each ET time; exactly one of each pair reads, in EST and EDT."""
+    def test_github_hosted_crons_read_slow_twice_and_fast_every_run_all_year(self):
+        """GitHub-hosted: the read cron fires at both UTC hours of each ET time. Slow platforms are read
+        once per slot, fast ones on all 4 runs; no quick checks (minutes)."""
+        import os
         import yaml
         with open(".github/workflows/job-alerts.yml", encoding="utf-8") as f:
             crons = [c["cron"] for c in yaml.safe_load(f)[True]["schedule"]]
-        minute, hours = crons[0].split()[:2]
-        s = Scheduler(load_config("config.yaml", None))
-        self.assertEqual(s.quick, {"twice_daily": set()})
-        for b in (Board("x", "greenhouse", "y"), Board("x", "workday", "y")):
-            for day, offset in (("2026-12-01", 5), ("2026-07-01", 4)):
+        hosted = [c for c in crons if c.split()[1] != "*"][0]
+        minute, hours = hosted.split()[:2]
+        os.environ["JOBNOTI_RUNNER"] = "github-hosted"
+        try:
+            s = Scheduler(load_config("config.yaml", None))
+            self.assertFalse(s.wants_quick_check(Board("x", "workday", "y")))
+        finally:
+            del os.environ["JOBNOTI_RUNNER"]
+        self.assertTrue(Scheduler(load_config("config.yaml", None)).wants_quick_check(Board("x", "workday", "y")))
+        for ats, expected in (("workday", ["13:17", "20:17"]), ("greenhouse", None)):
+            b = Board("x", ats, "y")
+            for day in ("2026-12-01", "2026-07-01"):
                 last, read_at = f"{day}T03:00:00Z", []  # read the previous evening
                 runs = sorted(T(f"{day}T{int(h):02d}:{minute}:00Z") + (timedelta(days=1) if int(h) < 12 else timedelta())
                               for h in hours.split(","))
@@ -106,7 +115,13 @@ class WildcardTest(unittest.TestCase):
                     if s.is_due(b, last, now):
                         last = dates.iso(now)
                         read_at.append(now.astimezone(ET).strftime("%H:%M"))
-                self.assertEqual(read_at, ["13:17", "20:17"], f"{b.ats} UTC-{offset}")
+                self.assertEqual(read_at, expected or [r.astimezone(ET).strftime("%H:%M") for r in runs], f"{ats} {day}")
+
+    def test_self_hosted_hourly_cron(self):
+        import yaml
+        with open(".github/workflows/job-alerts.yml", encoding="utf-8") as f:
+            crons = [c["cron"] for c in yaml.safe_load(f)[True]["schedule"]]
+        self.assertIn("17 * * * *", crons)
 
 
 class ScriptedFetcher(Fetcher):

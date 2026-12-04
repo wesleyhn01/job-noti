@@ -87,11 +87,17 @@ def payload(lines: list[str]) -> dict:
     }
 
 
-def maybe_send(state, boards, now, cfg, webhook, log=print) -> bool:
-    """Send the health alert if it is due and there is something to report. Never raises."""
+def maybe_send(state, boards, now, cfg, webhook, log=print, extra=None) -> bool:
+    """Send the health alert if it is due and there is something to report. Never raises.
+    `extra`: a callable returning more lines (called only when the alert is due)."""
     if not due(state, now, cfg):
         return False
     lines = problems(state, boards, now, cfg)
+    if extra:
+        try:
+            lines += [ln for ln in extra() if ln]
+        except Exception as e:  # e.g. the sheet is unreachable: report the rest anyway
+            log(f"Health alert: extra checks failed ({type(e).__name__})")
     if not lines:
         return False
     try:

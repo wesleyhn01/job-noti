@@ -1,18 +1,24 @@
 name: Job alerts
 
 on:
-  # Cron is UTC and Eastern time moves with daylight saving, so each job fires at both candidate hours;
-  # the one that is not due finds nothing to do (about a minute billed). Off the top of the hour:
-  # GitHub delays :00 runs the most. If you edit these, edit the matching line under `env.COMMAND`.
+  # Two setups, chosen by the repository variable RUNNER_LABEL (README, "Running it for free"):
+  # - set (your own machine, e.g. a Mac: free, unlimited minutes): the hourly cron runs; each run reads
+  #   the due boards, then sends the digest when one of config.yaml digest_times has passed;
+  # - not set (GitHub's runners, 2,000 free minutes a month on a private repository): the other two.
+  # A cron of the other setup is skipped before a runner starts, so it costs nothing. Cron is UTC and
+  # Eastern time moves with daylight saving, so the GitHub-hosted ones fire at both candidate hours
+  # (the one that is not due finds little to do). Off the top of the hour: GitHub delays :00 runs the
+  # most. If you edit these, edit the same strings in `if:` and `env` below.
   schedule:
-    - cron: "17 17,18,0,1 * * *"  # read the boards: ~1:17 PM and ~8:17 PM ET (config.yaml schedules)
-    - cron: "47 19,20,2,3 * * *"  # notify-ratings: ~3 PM and ~10 PM ET, after the Claude rating task (~2:13 / 9:13 PM)
+    - cron: "17 * * * *"          # own machine: every hour
+    - cron: "17 17,18,0,1 * * *"  # GitHub-hosted: read the boards ~1:17 PM and ~8:17 PM ET
+    - cron: "47 19,20,2,3 * * *"  # GitHub-hosted: notify-ratings ~3 PM and ~10 PM ET, after the Claude rating task
   workflow_dispatch:
     inputs:
       command:
-        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
+        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · stats = minutes and numbers · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
         type: choice
-        options: [run, notify-ratings, setup-sheet, preview, test-webhook, check, dry-run]
+        options: [run, notify-ratings, stats, setup-sheet, preview, test-webhook, check, dry-run]
         default: run
       all_boards:
         description: "Fetch every board now, ignoring the twice-daily schedule"
@@ -29,22 +35,60 @@ permissions:
 
 jobs:
   alerts:
-    # Set the repository variable RUNNER_LABEL (e.g. "self-hosted") to run on your own machine, whose
-    # IP Workday's Cloudflare does not block the way it blocks GitHub-hosted runners.
+    if: >-
+      github.event_name != 'schedule' ||
+      (vars.RUNNER_LABEL != '' && github.event.schedule == '17 * * * *') ||
+      (vars.RUNNER_LABEL == '' && github.event.schedule != '17 * * * *')
+    # RUNNER_LABEL = the label of your self-hosted runner (scripts/setup-mac-runner.sh registers one
+    # labelled job-noti). Its home address is also one Workday's Cloudflare does not block.
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 55
     env:
       COMMAND: ${{ github.event.inputs.command || (github.event.schedule == '47 19,20,2,3 * * *' && 'notify-ratings') || 'run' }}
+      DIGEST_AFTER: ${{ github.event.schedule == '17 * * * *' && 'true' || 'false' }}
       ALL_BOARDS: ${{ github.event.inputs.all_boards == 'true' && '--all-boards' || '' }}
     steps:
+      - name: Note the start time and runner (for the Stats tab)
+        run: |
+          echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          echo "JOBNOTI_RUNNER=${{ runner.environment }}" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -r requirements.txt
+      - if: runner.environment == 'github-hosted'
+        run: pip install -r requirements.txt
+
+      # Your own machine: a virtualenv in ~/.job-noti, rebuilt only when requirements.txt or the Python
+      # version changes (a few seconds per run instead of a fresh install).
+      - name: Python on the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          py=""
+          for c in python3.12 /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 python3.13 \
+                   /opt/homebrew/bin/python3.13 /usr/local/bin/python3.13 python3; do
+            if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+              py=$(command -v "$c"); break
+            fi
+          done
+          if [ -z "$py" ]; then echo "::error::No Python 3.10+ on this machine (macOS: brew install python@3.12)"; exit 1; fi
+          sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; }
+          venv="$HOME/.job-noti/venv"
+          want=$( { "$py" -V; cat requirements.txt; } | sha | cut -d' ' -f1)
+          if [ "$(cat "$venv/.requirements-hash" 2>/dev/null)" != "$want" ]; then
+            rm -rf "$venv"
+            "$py" -m venv "$venv"
+            "$venv/bin/pip" install -q --upgrade pip
+            "$venv/bin/pip" install -q -r requirements.txt
+            echo "$want" > "$venv/.requirements-hash"
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
+          "$venv/bin/python" -V
 
       - name: Check secrets
         id: secrets
@@ -52,13 +96,14 @@ jobs:
           HAS_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
           HAS_GOOGLE: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON != '' && vars.JOB_SHEET_ID != '' }}
         run: |
+          echo "HAS_WEBHOOK=$HAS_WEBHOOK" >> "$GITHUB_ENV"; echo "HAS_GOOGLE=$HAS_GOOGLE" >> "$GITHUB_ENV"
           sheet=false; grep -Eq '^delivery:[[:space:]]*sheet' config.yaml && sheet=true
           need_webhook=false; need_google=false
           case "$COMMAND" in
             run)            if $sheet; then need_google=true; else need_webhook=true; fi ;;
             test-webhook)   need_webhook=true ;;
             notify-ratings) need_webhook=true; need_google=true ;;
-            setup-sheet)    need_google=true ;;
+            setup-sheet|stats) need_google=true ;;
           esac
           ok=true
           if $need_webhook && [ "$HAS_WEBHOOK" != "true" ]; then
@@ -92,15 +137,26 @@ jobs:
           DISCORD_HEALTH_WEBHOOK_URL: ${{ secrets.DISCORD_HEALTH_WEBHOOK_URL }} # optional: health alerts elsewhere
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }} # delivery: sheet
           JOB_SHEET_ID: ${{ vars.JOB_SHEET_ID }}
+          DISCORD_PERSON_WEBHOOKS: ${{ secrets.DISCORD_PERSON_WEBHOOKS }} # optional: {"Alex": "<webhook>"} private channels
           # A profile with `mention: ['$NAME']` reads the secret NAME: add one line per name, e.g.
           # DISCORD_USER_IDS_SWE: ${{ secrets.DISCORD_USER_IDS_SWE }}
         run: |
           case "$COMMAND" in
-            run)          python -m jobnoti run $ALL_BOARDS --state state/state.json ;;
-            dry-run)      python -m jobnoti run --dry-run $ALL_BOARDS --state state/state.json ;;
+            run)
+              status=0
+              python -m jobnoti run ${ALL_BOARDS:+"$ALL_BOARDS"} --state state/state.json || status=$?
+              # Hourly runs: the digest, when one is due (needs the webhook and the sheet).
+              if [ "$DIGEST_AFTER" = true ] && [ "$HAS_WEBHOOK" = true ] && [ "$HAS_GOOGLE" = true ] \
+                 && grep -Eq '^delivery:[[:space:]]*sheet' config.yaml; then
+                echo; echo "----- digest -----"
+                python -m jobnoti notify-ratings --due-only --state state/state.json || status=$?
+              fi
+              exit $status ;;
+            dry-run)      python -m jobnoti run --dry-run ${ALL_BOARDS:+"$ALL_BOARDS"} --state state/state.json ;;
             preview)      python -m jobnoti preview --limit 10 ;;
             test-webhook) python -m jobnoti test-webhook ;;
             notify-ratings) python -m jobnoti notify-ratings ;;
+            stats)        python -m jobnoti stats --markdown >> "$GITHUB_STEP_SUMMARY"; python -m jobnoti stats ;;
             setup-sheet)  python -m jobnoti setup-sheet ;;
             check)   python -m jobnoti check --report check-report.txt --json check-report.json
                      { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
