@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import timedelta
 from urllib.parse import quote
 
 import requests
@@ -24,6 +25,7 @@ CELL_MAX = 50000  # characters per cell (Google's limit)
 
 JOBS_TAB = "Jobs"
 RESUMES_TAB = "Resumes"
+ARCHIVE_TAB = "Archive"
 SETTINGS_TAB = "Settings"
 JOBS_HEADERS = ["job_key", "found_at", "posted", "company", "title", "url", "location", "workplace", "salary",
                 "requirements", "profiles", "category", "description", "rating_status", "best_resume",
@@ -190,12 +192,29 @@ class SheetClient:
         return done
 
 
+    def tab_id(self, tab: str) -> int | None:
+        meta = self.request("GET", "", params={"fields": "sheets.properties"})
+        return next((s["properties"].get("sheetId", 0) for s in meta.get("sheets") or []
+                     if s["properties"]["title"] == tab), None)
+
+    def delete_rows(self, tab: str, numbers: list[int]) -> None:
+        """Delete these 1-based rows, bottom-up in contiguous blocks, in one atomic request."""
+        sid = self.tab_id(tab)
+        if sid is None or not numbers:
+            return
+        blocks: list[list[int]] = []
+        for n in sorted(set(numbers), reverse=True):
+            if blocks and blocks[-1][0] == n + 1:
+                blocks[-1][0] = n
+            else:
+                blocks.append([n, n])
+        self.request("POST", ":batchUpdate", body={"requests": [{"deleteDimension": {"range": {
+            "sheetId": sid, "dimension": "ROWS", "startIndex": lo - 1, "endIndex": hi}}} for lo, hi in blocks]})
+
     def text_columns(self, tab: str, names: list[str]) -> list[str]:
         """Format the named columns of `tab` (below the header) as Plain text, so an ID typed into the
         sheet stays a string (as a number, Google keeps ~15 digits and a Discord ID is lost)."""
-        meta = self.request("GET", "", params={"fields": "sheets.properties"})
-        sheet_id = next((s["properties"].get("sheetId", 0) for s in meta.get("sheets") or []
-                         if s["properties"]["title"] == tab), None)
+        sheet_id = self.tab_id(tab)
         row1 = [str(h).strip().lower() for h in (self.get_values(f"{tab}!1:1") or [[]])[0]]
         cols = [(n, row1.index(n)) for n in names if n in row1]
         if sheet_id is None or not cols:
@@ -231,6 +250,11 @@ class SheetSink:
             return
         self.client.ensure_tabs({JOBS_TAB: JOBS_HEADERS})
         self._keys = {r[0] for r in self.client.get_values(f"{JOBS_TAB}!A2:A") if r}
+        try:  # archived rows count too: a posting is never added back after it was archived
+            self._keys |= {r[0] for r in self.client.get_values(f"{ARCHIVE_TAB}!A2:A") if r}
+        except NotifyError as e:
+            if "HTTP 400" not in str(e):  # 400: no Archive tab yet
+                raise
 
     def send(self, n: Notification) -> None:
         self.send_batch([n])
@@ -263,3 +287,46 @@ def settings(client: SheetClient) -> dict[str, str]:
 
 def now_iso() -> str:
     return dates.iso(dates.utcnow())
+
+
+RATING_ACTIVE_MINUTES = 45  # a rated_at this recent means the rating task may still be writing
+
+
+def archive_old_rows(client: SheetClient, days: float, now, log=print) -> int:
+    """Move Jobs rows found more than `days` ago to the Archive tab (created when missing): copy them
+    there first, then delete them from Jobs, so a failure in between leaves a copy, never a loss.
+    Skipped while the Claude rating task may be writing (it addresses rows by position); an unrated
+    row waits a week longer. Returns the number of rows moved."""
+    if not days:
+        return 0
+    values = client.get_values(f"{JOBS_TAB}!A1:T")
+    if len(values) < 2:
+        return 0
+    headers = [str(h).strip().lower() for h in values[0]]
+
+    def cell(r, name):
+        i = headers.index(name) if name in headers else -1
+        return str(r[i]).strip() if 0 <= i < len(r) else ""
+
+    rows = values[1:]
+    recent = [dates.to_datetime(cell(r, "rated_at")) for r in rows]
+    if any(dt and now - dt < timedelta(minutes=RATING_ACTIVE_MINUTES) for dt in recent):
+        log("Archive: the rating task wrote in the last 45 minutes; not moving rows now")
+        return 0
+    cutoff = now - timedelta(days=float(days))
+    old = []
+    for i, r in enumerate(rows):
+        found = dates.to_datetime(cell(r, "found_at"))
+        # An unrated row gets a week more, in case the rating task is about to reach it.
+        if cell(r, "job_key") and found and found < cutoff and (cell(r, "rating_status") or found < cutoff - timedelta(days=7)):
+            old.append((i + 2, r))
+    if not old:
+        return 0
+    client.ensure_tabs({ARCHIVE_TAB: JOBS_HEADERS})
+    have = {r[0] for r in client.get_values(f"{ARCHIVE_TAB}!A2:A") if r}
+    copy = [[_cell(c) for c in r] + [""] * (len(JOBS_HEADERS) - len(r)) for _, r in old if r[0] not in have]
+    if copy:
+        client.append(f"{ARCHIVE_TAB}!A1", copy)
+    client.delete_rows(JOBS_TAB, [n for n, _ in old])
+    log(f"Archive: moved {len(old)} row(s) found before {cutoff.date()} to tab {ARCHIVE_TAB}")
+    return len(old)

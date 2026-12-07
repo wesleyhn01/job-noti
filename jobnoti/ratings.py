@@ -64,6 +64,17 @@ def parse_reasons(text: str, names: set[str]) -> dict[str, str]:
     return out
 
 
+def parse_notified_times(text: str) -> dict[str, object]:
+    """'Skyler 2026-12-02T20:05:00Z; …' -> {'skyler': datetime} (the latest stamp per name)."""
+    out = {}
+    for part in (text or "").split(";"):
+        name, _, stamp = part.strip().rpartition(" ")
+        dt = dates.to_datetime(stamp)
+        if name and dt and (name.lower() not in out or dt > out[name.lower()]):
+            out[name.strip().lower()] = dt
+    return out
+
+
 def parse_notified(text: str) -> set[str]:
     """'Skyler 2026-12-02T20:05:00Z; Jordan 2026-12-02T20:06:00Z' -> {'skyler', 'jordan'}."""
     out = set()
@@ -399,14 +410,30 @@ class Destination:
                     self.log(f"  {p.name}: thread opened, but saving its id failed ({e}): next run opens another")
 
 
-def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None) -> dict:
-    """Send each person their digest. Returns counts: people, messages, jobs, failed, sent (per person)."""
+def render(m: Message) -> str:
+    """A message as plain text (dry runs)."""
+    out = [m.content]
+    for e in m.embeds:
+        out.append(f"  ┃ {e.get('title', '')}" + (f" — {e['author']['name']}" if e.get("author") else ""))
+        for f in e.get("fields") or []:
+            if f["name"][:1] in ("🎯", "📊"):
+                out.append(f"  ┃   {f['value']}")
+        for line in (e.get("description") or "").splitlines():
+            out.append(f"  ┃   {line}")
+    return "\n".join(out)
+
+
+def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None,
+                   dry_run: bool = False) -> dict:
+    """Send each person their digest. Returns counts: people, messages, jobs, failed, sent (per person).
+    dry_run: print the messages instead; nothing is sent or written to the sheet."""
     now = now or dates.utcnow()
     opts = options(client, cfg, log)
     headers: list[str] = []
     people = read_people(client, [p.name for p in cfg.get("profiles") or []], log, headers_out=headers)
     threads = bool(cfg.get("discord_threads"))
-    thread_col = header_column(client, RESUMES_TAB, headers, "discord_thread_id") if threads and people else None
+    thread_col = header_column(client, RESUMES_TAB, headers, "discord_thread_id") \
+        if threads and people and not dry_run else None
     col, rows = read_rows(client)
     names = {p.key for p in people}
     stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0, "sent": {}}
@@ -423,6 +450,12 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print,
         msgs = build_messages(person, picks, opts, cfg, now)
         sent_jobs = 0
         for m in msgs:
+            if dry_run:
+                where = "own channel" if own else f"thread '{person.name} · new jobs'" if dest.threads else "channel"
+                log(f"\n----- to {person.name} ({where}) -----\n{render(m)}")
+                stats["messages"] += 1
+                sent_jobs += len(m.rows)
+                continue
             try:
                 dest.send(m)
             except NotifyError as e:
@@ -446,5 +479,114 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print,
         stats["jobs"] += sent_jobs
         stats["sent"][person.name] = sent_jobs
         where = "own channel" if own else "thread" if dest.threads else "channel"
-        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) sent in {len(msgs)} message(s) ({where})")
+        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) {'would be ' if dry_run else ''}sent in "
+            f"{len(msgs)} message(s) ({where})")
     return stats
+
+
+# -- weekly recap -----------------------------------------------------------------------------------
+def recap_due(now, cfg: dict, last_sent) -> bool:
+    """True from recap_day at recap_time (Eastern) until a recap is sent, at most once in 6 days."""
+    day = str(cfg.get("recap_day") or "").strip().lower()[:3]
+    if not day:
+        return False
+    from .config import WEEKDAYS
+    tz = ZoneInfo(cfg["timezone"])
+    local = now.astimezone(tz)
+    hh, mm = (int(x) for x in str(cfg.get("recap_time") or "15:00").split(":"))
+    back = (local.weekday() - WEEKDAYS.index(day)) % 7
+    slot = (local - timedelta(days=back)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if slot > local:
+        slot -= timedelta(days=7)
+    if local - slot > timedelta(days=1):  # missed by more than a day: wait for next week
+        return False
+    return last_sent is None or now - last_sent > timedelta(days=6)
+
+
+def recap_messages(person: Person, rows: list[Row], opts: dict, cfg: dict, now, days: int = 7) -> Message | None:
+    """One message: what this person was sent in the last `days`, their best `recap_top` jobs, counts."""
+    since = now - timedelta(days=days)
+    picks = []
+    for r in rows:
+        sent = parse_notified_times(r.notified).get(person.key)
+        if sent and sent >= since:
+            picks.append(Pick(r, parse_scores(r.get("all_scores")).get(person.key)))
+    if not picks:
+        return None
+    picks.sort(key=Pick.rank_key)
+    strong = opts["strong_match_score"]
+    scored = [p.score for p in picks if p.score is not None]
+    best = [p for p in picks if p.score is not None][:int(cfg.get("recap_top") or 5)]
+    companies = len({p.row.get("company") for p in picks})
+    lines = [list_line(p, i, strong) for i, p in enumerate(best)] or ["No scored jobs this week."]
+    stats = [f"**{len(picks)}** jobs sent", f"**{sum(1 for s in scored if s >= strong)}** strong matches ({strong:g}+)",
+             f"from **{companies}** companies"]
+    if scored:
+        stats.append(f"average score **{sum(scored) / len(scored):.0f}**")
+    embed = {"title": f"Your best {len(best)} of the week" if best else "This week",
+             "description": "\n".join(lines)[:4000], "color": 0x3B82F6,
+             "fields": [{"name": "📊 Week", "value": " · ".join(stats), "inline": False}],
+             "footer": {"text": f"Last {days} days · every job is in the jobs sheet"}}
+    return Message(f"<@{person.user_id}> **{person.name}: your week in jobs**", [person.user_id], [embed], [], [])
+
+
+def send_recaps(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None,
+                dry_run: bool = False) -> dict:
+    now = now or dates.utcnow()
+    opts = options(client, cfg, log)
+    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log)
+    _, rows = read_rows(client)
+    threads = bool(cfg.get("discord_threads"))
+    out = {"people": 0, "failed": 0}
+    for person in people:
+        m = recap_messages(person, rows, opts, cfg, now)
+        if not m:
+            log(f"  {person.name}: no jobs sent this week, no recap")
+            continue
+        if dry_run:
+            log(f"\n----- recap to {person.name} -----\n{render(m)}")
+            out["people"] += 1
+            continue
+        own = (person_hooks or {}).get(person.key)
+        try:
+            Destination(person, own or webhook, threads and not own, client, None, log).send(m)
+            out["people"] += 1
+        except NotifyError as e:
+            out["failed"] += 1
+            log(f"  {person.name}: recap not sent ({e})")
+    return out
+
+
+# -- rating task watchdog ----------------------------------------------------------------------------
+def rating_health(client: SheetClient, cfg: dict, now) -> list[str]:
+    """Health-alert lines when the Claude rating task looks stopped or behind, or a resume has no summary."""
+    tz, label = ZoneInfo(cfg["timezone"]), cfg["timezone_label"]
+    _, rows = read_rows(client)
+    unrated = [r for r in rows if r.get("job_key") and not r.status]
+    stale_after = timedelta(hours=float(cfg.get("rating_alert_hours") or 12))
+    stale = [r for r in unrated if (dates.to_datetime(r.get("found_at")) or now) <= now - stale_after]
+    rated = [dt for dt in (dates.to_datetime(r.get("rated_at")) for r in rows) if dt]
+    last = max(rated) if rated else None
+    last_txt = f"last rating {dates.format_short(dates.iso(last), tz, label)}" if last else "no row rated yet"
+    out = []
+    if stale:
+        oldest = min(dates.to_datetime(r.get("found_at")) for r in stale)
+        out.append(f"Claude rating task: {len(stale)} job(s) found over {stale_after.total_seconds() / 3600:g} h ago "
+                   f"are still unrated (oldest {dates.format_short(dates.iso(oldest), tz, label)}; {last_txt}). "
+                   "Check the scheduled task in claude.ai: it may have stopped, lost its Google connectors, "
+                   "or hit the plan's usage limits. Unrated jobs are still sent, without scores.")
+    backlog = float(cfg.get("rating_backlog_alert") or 0)
+    if backlog and len(unrated) > backlog and not stale:
+        out.append(f"Claude rating task: {len(unrated)} rows wait to be rated ({last_txt}); it rates up to 200 a run, "
+                   "so some may go out unscored. Narrow broad profiles if this keeps happening.")
+    if rated:
+        headers, res = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+        if "summary" in headers:
+            missing = [r.get("name") for r in res if r.get("name") and r.get("discord_user_id")
+                       and (not str(r.get("active", "")).strip() or _truthy(r.get("active")))
+                       and not (r.get("summary") or "").strip()]
+            if missing:
+                out.append(f"Resumes without a summary: {', '.join(missing)}. If the rating task ran since they "
+                           "were added, it could not open the resume (check resume_url, and that the file is in "
+                           "your Drive); until then their jobs go out unscored.")
+    return out

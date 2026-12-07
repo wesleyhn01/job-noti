@@ -8,8 +8,8 @@ Task settings: new session per run; connectors **Google Sheets** and **Google Dr
 
 | Workflow runs on | Digests go out | Rating task schedule |
 |---|---|---|
-| your Mac (`RUNNER_LABEL` set) | first hourly run after 9 AM, noon, 3, 6, 9 PM ET (`digest_times`) | `CRON_TZ=America/New_York 43 8,11,14,17,20 * * *` (about 35 minutes before each) |
-| GitHub's runners | ~3 PM and ~10 PM ET | `CRON_TZ=America/New_York 13 14,21 * * *` (2:13 / 9:13 PM, after the ~1:17 / ~8:17 PM reads, which often start 10-40 minutes late) |
+| GitHub's runners (current) | ~3 PM and ~10 PM ET | `CRON_TZ=America/New_York 13 14,21 * * *` (2:13 / 9:13 PM, after the ~1:17 / ~8:17 PM reads, which often start 10-40 minutes late) |
+| a self-hosted runner, e.g. a home lab (`RUNNER_LABEL` set) | first hourly run after 9 AM, noon, 3, 6, 9 PM ET (`digest_times`) | `CRON_TZ=America/New_York 43 8,11,14,17,20 * * *` (about 35 minutes before each) |
 
 If you change `digest_times`, move the rating task to about 15-35 minutes before each time.
 
@@ -49,11 +49,17 @@ and the resumes.
    keep using an existing summary if there is one; if there is none, leave that person out of this
    run and say so in your final summary.
 
-3. Rows to rate. Read tab "Jobs" (header row 1; columns A-T: job_key, found_at, posted, company,
+3. Rows to rate. Tab "Jobs" has header row 1 and columns A-T: job_key, found_at, posted, company,
    title, url, location, workplace, salary, requirements, profiles, category, description,
-   rating_status, best_resume, best_score, all_scores, why, rated_at, notified). Take the rows whose
-   rating_status (column N) is blank, oldest found_at first, at most 150 rows this run. Use the
-   title, company, location, workplace, salary, requirements and the full description (column M).
+   rating_status, best_resume, best_score, all_scores, why, rated_at, notified.
+   First read only columns A, B, K and N (job_key, found_at, profiles, rating_status) of every row,
+   and list the rows whose rating_status (N) is blank, oldest found_at first. Rate at most 200 of
+   them this run; the rest wait for the next run (oldest first, so none is skipped for long).
+   Work in chunks of 20 rows: read columns A-M of just those rows, rate them (steps 4-5), write
+   them (step 6), and only then read the next chunk. That keeps each step small and saves progress
+   as you go. Use the title, company, location, workplace, salary, requirements and the full
+   description (column M). If the run is getting long, stop after a finished chunk: the next run
+   continues where you stopped.
 
 4. Who to score. For each row, score the kept people who follow at least one of the row's profiles
    (column K, comma-separated), comparing names case-insensitively; a person with a blank profiles
@@ -83,7 +89,10 @@ and the resumes.
                      naming the main fit or gap (e.g. "Skyler: 4 yrs Python/AWS match; asks for
                      Kubernetes, which your resume lacks")
    S rated_at      = the current time in UTC, ISO format (e.g. 2026-12-02T19:20:00Z)
-   Write in batches of at most 25 rows (one update call per batch), so progress is saved as you go.
+   Write each chunk with one update call. Rows can move: old rows are sometimes moved to another
+   tab, which shifts the rows below them up. So right before each write, read column A again and
+   write each row's N-S at the row whose job_key (column A) is that job's job_key; if a job_key is no
+   longer in column A, skip it.
    If a row cannot be rated (e.g. empty description and title too vague), set N = error and R = the
    reason, and leave O, P, Q and S blank.
 
@@ -91,6 +100,6 @@ and the resumes.
    or reorder rows, never change a header row, and in tab Resumes change only the "summary" and
    "summary_updated" cells (step 2). Do not touch the other tabs.
 
-8. End with a short summary: resumes summarized this run, rows rated, rows set to error, people left
-   out and why.
+8. End with a short summary: resumes summarized this run, rows rated, rows set to error, rows still
+   waiting for the next run, people left out and why.
 ```

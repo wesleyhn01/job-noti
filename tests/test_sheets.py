@@ -67,6 +67,11 @@ class FakeSheetsSession:
                 if "repeatCell" in req:
                     self.formats.append(req["repeatCell"])
                     continue
+                if "deleteDimension" in req:
+                    rg = req["deleteDimension"]["range"]
+                    tab = list(self.tabs)[rg["sheetId"] - 100]
+                    del self.tabs[tab][rg["startIndex"]:rg["endIndex"]]
+                    continue
                 self.tabs[req["addSheet"]["properties"]["title"]] = []
             return make_response(url, 200, {})
         if path == "/values:batchUpdate":

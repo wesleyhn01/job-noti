@@ -2,7 +2,7 @@ name: Job alerts
 
 on:
   # Two setups, chosen by the repository variable RUNNER_LABEL (README, "Running it for free"):
-  # - set (your own machine, e.g. a Mac: free, unlimited minutes): the hourly cron runs; each run reads
+  # - set (a self-hosted runner, e.g. a home lab: free, unlimited minutes): the hourly cron runs; each run reads
   #   the due boards, then sends the digest when one of config.yaml digest_times has passed;
   # - not set (GitHub's runners, 2,000 free minutes a month on a private repository): the other two.
   # A cron of the other setup is skipped before a runner starts, so it costs nothing. Cron is UTC and
@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · stats = minutes and numbers · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
+        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · notify-dry-run = print those messages, send nothing · recap = weekly recap now · stats = minutes and numbers · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
         type: choice
-        options: [run, notify-ratings, stats, setup-sheet, preview, test-webhook, check, dry-run]
+        options: [run, notify-ratings, notify-dry-run, recap, stats, setup-sheet, preview, test-webhook, check, dry-run]
         default: run
       all_boards:
         description: "Fetch every board now, ignoring the twice-daily schedule"
@@ -39,8 +39,8 @@ jobs:
       github.event_name != 'schedule' ||
       (vars.RUNNER_LABEL != '' && github.event.schedule == '17 * * * *') ||
       (vars.RUNNER_LABEL == '' && github.event.schedule != '17 * * * *')
-    # RUNNER_LABEL = the label of your self-hosted runner (scripts/setup-mac-runner.sh registers one
-    # labelled job-noti). Its home address is also one Workday's Cloudflare does not block.
+    # RUNNER_LABEL = the label of your self-hosted runner (README, Running it for free, option 2). Its
+    # home address is also one Workday's Cloudflare does not block.
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 55
     env:
@@ -76,7 +76,7 @@ jobs:
               py=$(command -v "$c"); break
             fi
           done
-          if [ -z "$py" ]; then echo "::error::No Python 3.10+ on this machine (macOS: brew install python@3.12)"; exit 1; fi
+          if [ -z "$py" ]; then echo "::error::No Python 3.10+ on this machine (e.g. apt install python3 python3-venv)"; exit 1; fi
           sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; }
           venv="$HOME/.job-noti/venv"
           want=$( { "$py" -V; cat requirements.txt; } | sha | cut -d' ' -f1)
@@ -102,7 +102,8 @@ jobs:
           case "$COMMAND" in
             run)            if $sheet; then need_google=true; else need_webhook=true; fi ;;
             test-webhook)   need_webhook=true ;;
-            notify-ratings) need_webhook=true; need_google=true ;;
+            notify-ratings|recap) need_webhook=true; need_google=true ;;
+            notify-dry-run) need_google=true ;;
             setup-sheet|stats) need_google=true ;;
           esac
           ok=true
@@ -156,6 +157,8 @@ jobs:
             preview)      python -m jobnoti preview --limit 10 ;;
             test-webhook) python -m jobnoti test-webhook ;;
             notify-ratings) python -m jobnoti notify-ratings ;;
+            notify-dry-run) python -m jobnoti notify-ratings --dry-run ;;
+            recap)        python -m jobnoti recap ;;
             stats)        python -m jobnoti stats --markdown >> "$GITHUB_STEP_SUMMARY"; python -m jobnoti stats ;;
             setup-sheet)  python -m jobnoti setup-sheet ;;
             check)   python -m jobnoti check --report check-report.txt --json check-report.json

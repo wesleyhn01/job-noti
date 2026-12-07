@@ -27,8 +27,8 @@ from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
 from .notify import DiscordWebhook, Notification, NotifyError, payload
 from .profiles import ConfigError
-from .ratings import notify_ratings
-from .sheets import RESUMES_TAB, TABS, SheetClient, SheetSink
+from .ratings import notify_ratings, rating_health, recap_due, send_recaps
+from .sheets import RESUMES_TAB, TABS, SheetClient, SheetSink, archive_old_rows
 from .runner import Runner, make_http
 from .schedule import last_slot, next_slot, parse_times
 from .state import State
@@ -191,7 +191,12 @@ def cmd_run(args) -> int:
     sheet_client = _stats_client(notifier)
     health_hook = None if args.dry_run else _health_webhook(hook)
     if health_hook:
-        extra = (lambda: [stats.minutes_warning(sheet_client, cfg, runner.now)]) if sheet_client else None
+        def extra():
+            lines = [stats.minutes_warning(sheet_client, cfg, runner.now)]
+            if cfg["delivery"] == "sheet":
+                lines += rating_health(sheet_client, cfg, runner.now)
+            return lines
+        extra = extra if sheet_client else None
         health.maybe_send(state, boards, runner.now, cfg, health_hook, log=log, extra=extra)
     if hook and hook.default_thread_id:
         state.meta["status_thread_id"] = hook.default_thread_id
@@ -282,8 +287,9 @@ def cmd_notify_ratings(args) -> int:
     cfg = load_config(args.config, args.profiles)
     now = dates.utcnow()
     state = State.load(args.state) if args.state else None
+    digest = True
     if args.due_only:
-        # Hourly runs (your own machine): send only at the first run after each of digest_times.
+        # Hourly runs (a self-hosted runner): send only at the first run after each of digest_times.
         tz = ZoneInfo(cfg["timezone"])
         slot = last_slot(now, parse_times(cfg["digest_times"]), tz)
         done = dates.to_datetime((state.meta if state else {}).get("digest_done"))
@@ -291,26 +297,55 @@ def cmd_notify_ratings(args) -> int:
             nxt = next_slot(now, parse_times(cfg["digest_times"]), tz)
             log(f"No digest due (last one {dates.format_short(dates.iso(done), tz, cfg['timezone_label'])}; "
                 f"next after {nxt.strftime('%-I:%M %p')} {cfg['timezone_label']})")
-            return 0
+            digest = False
     try:
         client = SheetClient.from_env(os.environ)
-        hook = _webhook(cfg, state)
-        result = notify_ratings(client, hook, cfg, now=now, log=log, person_hooks=_person_hooks(cfg))
+        hook = None if args.dry_run else _webhook(cfg, state)
+        failed = 0
+        if digest:
+            result = notify_ratings(client, hook, cfg, now=now, log=log, person_hooks=_person_hooks(cfg),
+                                    dry_run=args.dry_run)
+            failed = result["failed"]
+            if args.dry_run:
+                log(f"\nDRY RUN: {result['people']} person(s), {result['jobs']} job(s) in {result['messages']} "
+                    "message(s) would be sent; nothing sent or written")
+                return 0
+            log(f"Sent {result['people']} person(s) their new jobs: {result['jobs']} job(s) in {result['messages']} message(s)"
+                + (f", {failed} failure(s) (retried next run)" if failed else ""))
+            stats.record(client, "notify-ratings", {"people": result["people"], "jobs_sent": result["jobs"],
+                                                    "messages": result["messages"], "failures": failed,
+                                                    "sent_per_person": result["sent"]}, log=log)
+        if not args.dry_run:
+            if recap_due(now, cfg, stats.last_run(client, "recap")):
+                log("\n----- weekly recap -----")
+                rec = send_recaps(client, hook, cfg, now=now, log=log, person_hooks=_person_hooks(cfg))
+                stats.record(client, "recap", {"people": rec["people"], "failures": rec["failed"]}, log=log)
+            archive_old_rows(client, cfg["archive_after_days"], now, log=log)
     except NotifyError as e:
         log(str(e))
         return 2
-    log(f"Sent {result['people']} person(s) their new jobs: {result['jobs']} job(s) in {result['messages']} message(s)"
-        + (f", {result['failed']} failure(s) (retried next run)" if result["failed"] else ""))
-    stats.record(client, "notify-ratings", {"people": result["people"], "jobs_sent": result["jobs"],
-                                            "messages": result["messages"], "failures": result["failed"],
-                                            "sent_per_person": result["sent"]}, log=log)
     if state is not None:
-        if not result["failed"]:
+        if digest and not failed:
             state.meta["digest_done"] = dates.iso(now)  # a failure leaves it due: the next hour retries
-        if hook.default_thread_id:
+        if hook and hook.default_thread_id:
             state.meta["status_thread_id"] = hook.default_thread_id
         state.save(args.state)
-    return 1 if result["failed"] else 0
+    return 1 if failed else 0
+
+
+def cmd_recap(args) -> int:
+    cfg = load_config(args.config, args.profiles)
+    try:
+        client = SheetClient.from_env(os.environ)
+        hook = None if args.dry_run else _webhook(cfg)
+        rec = send_recaps(client, hook, cfg, log=log, person_hooks=_person_hooks(cfg), dry_run=args.dry_run)
+    except NotifyError as e:
+        log(str(e))
+        return 2
+    if not args.dry_run:
+        stats.record(client, "recap", {"people": rec["people"], "failures": rec["failed"]}, log=log)
+    log(f"Recap {'would go' if args.dry_run else 'sent'} to {rec['people']} person(s)")
+    return 1 if rec["failed"] else 0
 
 
 def cmd_check(args) -> int:
@@ -369,7 +404,11 @@ def main(argv=None) -> int:
     n.add_argument("--due-only", action="store_true",
                    help="send only if one of config.yaml digest_times passed since the last digest (needs --state)")
     n.add_argument("--state", help="state file recording the last digest (and the status thread)")
+    n.add_argument("--dry-run", action="store_true", help="print each person's message; send and write nothing")
     n.set_defaults(func=cmd_notify_ratings)
+    rc = sub.add_parser("recap", help="send each person their weekly recap now (best jobs of the last 7 days)")
+    rc.add_argument("--dry-run", action="store_true", help="print the recaps; send and write nothing")
+    rc.set_defaults(func=cmd_recap)
 
     st = sub.add_parser("stats", help="GitHub minutes this month, runs, postings found, jobs sent, score spread")
     st.add_argument("--days", type=int, default=7, help="period for the run and job numbers (default 7)")

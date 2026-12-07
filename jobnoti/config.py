@@ -65,7 +65,16 @@ DEFAULTS = {
     "rating_wait_hours": 4,
     "notify_lookback_days": 3,
     "notify_list_max": 40,
+    "rating_alert_hours": 12,
+    "rating_backlog_alert": 200,
+    "recap_day": "sun",
+    "recap_time": "15:00",
+    "recap_top": 5,
+    "archive_after_days": 60,
 }
+
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
 @dataclass
@@ -133,6 +142,19 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
                 raise ValueError
         except (TypeError, ValueError):
             raise ConfigError(f"config.yaml: {key} must be a number of 0 or more, got {cfg[key]!r}") from None
+    for key in ("rating_alert_hours", "rating_backlog_alert", "recap_top", "archive_after_days"):
+        try:
+            if float(cfg[key]) < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ConfigError(f"config.yaml: {key} must be a number of 0 or more, got {cfg[key]!r}") from None
+    day = str(cfg["recap_day"] or "").strip().lower()[:3]
+    if day and day not in WEEKDAYS:
+        raise ConfigError(f"config.yaml: recap_day must be a weekday (e.g. sun) or blank, got {cfg['recap_day']!r}")
+    try:
+        parse_times([cfg["recap_time"]])
+    except (ValueError, TypeError, AttributeError):
+        raise ConfigError(f'config.yaml: recap_time needs a time like "15:00", got {cfg["recap_time"]!r}') from None
     if cfg["color_by"] not in ("salary", "category"):
         raise ConfigError(f"config.yaml: color_by must be salary or category, got {cfg['color_by']!r}")
     steps = []

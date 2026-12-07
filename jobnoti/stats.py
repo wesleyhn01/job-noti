@@ -65,6 +65,16 @@ def record(client: SheetClient | None, command: str, values: dict, log=print) ->
     return row
 
 
+def last_run(client: SheetClient, command: str):
+    """Time of the latest Stats row of `command`, or None (also when there is no Stats tab yet)."""
+    try:
+        rows = _table(client.get_values(f"{STATS_TAB}!A1:Z"))
+    except NotifyError:
+        return None
+    times = [dates.to_datetime(r.get("time")) for r in rows if r.get("command") == command]
+    return max((t for t in times if t), default=None)
+
+
 def _cell(v):
     if isinstance(v, dict):
         return "; ".join(f"{k} {n}" for k, n in v.items())

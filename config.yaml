@@ -18,6 +18,19 @@ top_matches: 3               # this many best-scoring jobs are full cards with C
 rating_wait_hours: 4         # a job the rating task has not scored this long after it was found is sent unscored
 notify_lookback_days: 3      # only jobs found this recently (a person added later is not sent the whole backlog)
 notify_list_max: 40          # list at most this many more jobs per digest; the rest: "… and N more in the jobs sheet"
+# Weekly recap: one message per person with their best `recap_top` jobs of the week and counts, sent
+# by the first notify-ratings run after this day and time (Eastern). recap_day: "" turns it off.
+recap_day: sun
+recap_time: "15:00"
+recap_top: 5
+# Rows found more than this many days ago move from tab Jobs to tab Archive (0 = never), keeping the
+# sheet fast. Done by notify-ratings, never while the rating task is writing.
+archive_after_days: 60
+# Health alert (daily): warn when jobs found this many hours ago are still unrated (the Claude
+# rating task stopped, lost its connectors or hit the plan's limits), or when more than
+# rating_backlog_alert rows wait to be rated.
+rating_alert_hours: 12
+rating_backlog_alert: 200
 # Where each person's digest goes. false: the webhook's channel (one shared channel). true: the webhook
 # is on a FORUM channel and each person gets their own post (thread) in it, opened on first use (its id
 # is saved in the Resumes tab, column discord_thread_id); alerts and health messages go to a
@@ -250,8 +263,8 @@ quick_check_on_github_hosted: false
 
 # Digests (notify-ratings) on hourly runs: sent at the first run after each of these times (Eastern),
 # never in between, so people get a few grouped messages a day and none overnight. Schedule the
-# Claude rating task ~15 minutes before each (README). On GitHub's runners the workflow sends them
-# at ~3 PM and ~10 PM instead.
+# Claude rating task ~15-35 minutes before each (docs/rating-prompt.md). Only used with a self-hosted
+# runner (RUNNER_LABEL set, e.g. a home lab); on GitHub's runners the digests go at ~3 PM and ~10 PM.
 digest_times: ["09:00", "12:00", "15:00", "18:00", "21:00"]
 
 # --- Fetching ---------------------------------------------------------------------------------
