@@ -20,7 +20,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(st("Virginia Beach"), [(["VA"], True)])
         self.assertEqual(st("Tbilisi, Georgia"), [([], False)])  # the country
         self.assertEqual(st("Atlanta, Georgia"), [(["GA"], True)])
-        self.assertEqual(st("Kansas City"), [([], None)])  # MO or KS: unknown
+        self.assertEqual(st("Kansas City"), [(["KS", "MO"], True)])  # shared name: either state matches
         self.assertEqual(st("Kansas City, KS"), [(["KS"], True)])
 
     def test_us_formats(self):
@@ -164,9 +164,11 @@ class ProfileTest(unittest.TestCase):
 class ProfileConfigTest(unittest.TestCase):
     def test_typos_and_bad_values_are_explained(self):
         cases = [
-            ({"location": ["VA"]}, "did you mean 'locations'"),
+            ({"locaton": ["VA"]}, "did you mean 'location'"),
             ({"categories": ["Cyber"]}, "unknown category 'Cyber'"),
-            ({"workplace": ["office"]}, "remote, hybrid, onsite"),
+            ({"workplace": ["garage"]}, "remote, hybrid, in-office"),
+            ({"experience": ["wizard"]}, "intern, junior, associate"),
+            ({"salary": 100000, "min_salary": 90000}, "not both"),
             ({"min_salary": "lots"}, "115k"),
             ({"clearance": "no"}, "any, exclude, only"),
             ({"title_include": ["("]}, "bad regex"),

@@ -25,8 +25,13 @@ FIELDS = {
     "name", "enabled", "categories", "title_include", "title_exclude", "companies", "exclude_companies", "sectors",
     "locations", "exclude_locations", "unknown_location", "workplace", "unknown_workplace", "min_salary",
     "salary_basis", "unknown_salary", "max_years", "clearance", "mention",
+    # the simple names (README, Profiles): titles, salary, states/location, workplace, experience
+    "titles", "salary", "states", "location", "experience",
 }
 WORKPLACES = ("remote", "hybrid", "onsite")
+WORKPLACE_WORDS = {"remote": "remote", "hybrid": "hybrid", "onsite": "onsite", "on-site": "onsite", "on site": "onsite",
+                   "in-office": "onsite", "in office": "onsite", "office": "onsite", "inoffice": "onsite",
+                   "in-person": "onsite", "in person": "onsite"}
 
 
 @dataclass
@@ -43,6 +48,7 @@ class Posting:
     salary: Salary | None = None
     reqs: Requirements | None = None
     final: bool = False
+    level: str | None = None  # intern/junior/associate/mid/senior/staff/manager (levels.py); None = unknown
 
 
 def _word_in(part: str, name: str) -> bool:
@@ -102,6 +108,9 @@ class Profile:
     salary_basis: str = "mid"
     unknown_salary: str = "include"
     max_years: int | None = None
+    experience: set | None = None  # levels wanted (levels.LEVELS); None = every level
+    title_words: list = field(default_factory=list)  # `titles` entries that are not category names
+    title_words_raw: list = field(default_factory=list)
     clearance: str = "any"
     mention: list | None = None  # None = the default mention list
     mention_env: list = field(default_factory=list)  # $NAME entries, for `validate`
@@ -117,35 +126,57 @@ class Profile:
                 hint = difflib.get_close_matches(str(key), FIELDS, n=1)
                 raise ConfigError(f"{where}: unknown setting '{key}'" + (f" (did you mean '{hint[0]}'?)" if hint else "")
                                   + f". Valid settings: {', '.join(sorted(FIELDS))}")
-        cats = _list(raw.get("categories")) or list(categories)
-        for c in cats:
+        # `titles`: category names (Software, IT, ...) and/or words a title must contain ("data engineer").
+        by_lower = {c.lower(): c for c in categories}
+        title_cats, title_words = [], []
+        for t in _list(raw.get("titles")):
+            (title_cats.append(by_lower[str(t).strip().lower()]) if str(t).strip().lower() in by_lower
+             else title_words.append(str(t).strip()))
+        for c in _list(raw.get("categories")):
             if c not in categories:
                 raise ConfigError(f"{where}: unknown category '{c}'. Categories in config.yaml: {', '.join(categories)}")
-        wp = [str(w).lower().replace("-", "").replace(" ", "") for w in _list(raw.get("workplace"))] or list(WORKPLACES)
-        for w in wp:
-            if w not in WORKPLACES:
-                raise ConfigError(f"{where}: workplace must be a list of remote, hybrid, onsite; got {w!r}")
+            title_cats.append(c)
+        if title_words and not title_cats:
+            cats = []  # only the given words count
+        else:
+            cats = title_cats or list(categories)
+        wp = []
+        for w in _list(raw.get("workplace")):
+            key = WORKPLACE_WORDS.get(str(w).strip().lower())
+            if not key:
+                raise ConfigError(f"{where}: workplace must be a list of remote, hybrid, in-office; got {w!r}")
+            wp.append(key)
+        wp = wp or list(WORKPLACES)
+        if raw.get("min_salary") not in (None, "") and raw.get("salary") not in (None, ""):
+            raise ConfigError(f"{where}: set salary or min_salary, not both")
+        salary_raw = raw.get("salary") if raw.get("salary") not in (None, "") else raw.get("min_salary")
+        locs = _list(raw.get("locations")) + _list(raw.get("states")) + _list(raw.get("location"))
         max_years = raw.get("max_years")
         if max_years is not None and not isinstance(max_years, int):
             raise ConfigError(f"{where}: max_years must be a whole number, got {max_years!r}")
+        from .levels import parse_levels
+        experience = parse_levels(_list(raw.get("experience")), f"{where}, experience") if raw.get("experience") else None
         mention = raw.get("mention")
         return cls(
             name=name,
             categories=set(cats),
+            title_words=[re.compile(rf"(?<!\w){re.escape(w)}(?!\w)", re.I) for w in title_words],
+            title_words_raw=title_words,
             title_include=_regexes(raw.get("title_include"), f"{where}, title_include"),
             title_exclude=_regexes(raw.get("title_exclude"), f"{where}, title_exclude"),
             companies=[str(c).lower() for c in _list(raw.get("companies"))],
             exclude_companies=[str(c).lower() for c in _list(raw.get("exclude_companies"))],
             sectors=[str(c).lower() for c in _list(raw.get("sectors"))],
-            locations=[LocationTerm(t) for t in _list(raw.get("locations"))],
+            locations=[LocationTerm(t) for t in locs],
             exclude_locations=[LocationTerm(t) for t in _list(raw.get("exclude_locations"))],
             unknown_location=_choice(raw.get("unknown_location"), ("include", "exclude"), "include", f"{where}, unknown_location"),
             workplace=set(wp),
             unknown_workplace=_choice(raw.get("unknown_workplace"), ("include", "exclude"), "include", f"{where}, unknown_workplace"),
-            min_salary=_money(raw["min_salary"], where) if raw.get("min_salary") not in (None, "") else None,
+            min_salary=_money(salary_raw, where) if salary_raw not in (None, "") else None,
             salary_basis=_choice(raw.get("salary_basis"), ("min", "mid", "max"), "mid", f"{where}, salary_basis"),
             unknown_salary=_choice(raw.get("unknown_salary"), ("include", "exclude"), "include", f"{where}, unknown_salary"),
             max_years=max_years,
+            experience=experience,
             clearance=_choice(raw.get("clearance"), ("any", "exclude", "only"), "any", f"{where}, clearance"),
             mention=None if mention is None else resolve_mentions(mention),
             mention_env=[str(m)[1:] for m in _list(mention) if str(m).startswith("$")],
@@ -154,7 +185,9 @@ class Profile:
     def describe(self, all_categories: list[str]) -> str:
         """Plain-English summary for `validate`."""
         cats = [c for c in all_categories if c in self.categories]
-        parts = [("all " if len(cats) == len(all_categories) else "") + "/".join(cats) + " titles"]
+        words = self.title_words_raw
+        parts = [(("all " if len(cats) == len(all_categories) else "") + "/".join(cats) if cats else "")
+                 + (" or " if cats and words else "") + (" or ".join(f"'{w}'" for w in words)) + " titles"]
         if self.title_include:
             parts[-1] += " matching " + " or ".join(f"'{r.pattern}'" for r in self.title_include)
         if self.title_exclude:
@@ -178,6 +211,9 @@ class Profile:
                          f"no salary listed: {'kept' if self.unknown_salary == 'include' else 'skipped'})")
         if self.max_years is not None:
             parts.append(f"≤ {self.max_years} yrs experience required")
+        if self.experience is not None:
+            from .levels import LEVELS
+            parts.append("level: " + "/".join(lv for lv in LEVELS if lv in self.experience) + " (unknown level kept)")
         if self.clearance != "any":
             parts.append({"exclude": "no security clearance required", "only": "security clearance required"}[self.clearance])
         if self.mention is not None:
@@ -186,8 +222,11 @@ class Profile:
         return f"{self.name}: " + " · ".join(parts)
 
     # -- matching: None = match, otherwise the reason it does not ------------------------------------
+    def title_ok(self, title: str, categories) -> bool:
+        return bool(set(categories) & self.categories) or any(rx.search(title or "") for rx in self.title_words)
+
     def reject(self, p: Posting) -> str | None:
-        if not (p.categories & self.categories):
+        if not self.title_ok(p.title, p.categories):
             return "title"
         if self.title_include and not any(rx.search(p.title) for rx in self.title_include):
             return "title"
@@ -209,6 +248,8 @@ class Profile:
                     return "workplace"
             elif p.workplace not in self.workplace:
                 return "workplace"
+        if self.experience is not None and p.level is not None and p.level not in self.experience:
+            return "experience"
         if not p.final:
             return None
         if self.min_salary is not None:
@@ -225,6 +266,7 @@ class Profile:
                     return "salary"
         if self.max_years is not None and p.reqs and p.reqs.min_years is not None and p.reqs.min_years > self.max_years:
             return "experience"
+
         clr = p.reqs.clearance if p.reqs else None
         needs = clr in SECURITY_CLEARANCES
         if self.clearance == "exclude" and needs:
