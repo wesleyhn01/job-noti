@@ -167,7 +167,9 @@ class Eightfold(Fetcher):
                 id=pid,
                 title=(p.get("name") or "").strip(),
                 url=p.get("canonicalPositionUrl") or f"{base}/careers/job/{pid}",
-                location=p.get("location") or "; ".join(p.get("locations") or []),
+                # `locations` holds every place; `location` only the first (a posting in Los Gatos and New
+                # York would fail a New York profile).
+                location="; ".join(dict.fromkeys(x for x in (p.get("locations") or []) if x)) or p.get("location") or "",
                 posted_at=dates.normalize(p.get("t_create")),
                 description_html=p.get("job_description") or None,
                 needs_detail=not p.get("job_description"),
