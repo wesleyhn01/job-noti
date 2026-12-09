@@ -165,6 +165,22 @@ class RunnerTest(unittest.TestCase):
         r, sent, n = self.run_once(now=dates.to_datetime("2027-01-10T20:00:00Z"))
         self.assertEqual(n.sent, [])
 
+    def test_partial_listings_forget_ids_after_a_longer_window(self):
+        old = "2026-11-25T15:00:00Z"
+        self.seed(capone=[job(1, posted=old), job(2, posted=old)])
+        partial = lambda: Listing([job(1, posted=old)], complete=False)  # noqa: E731  stopped early: 2 not read
+        self.fetcher.listings["capone"] = partial()
+        self.run_once(now=dates.to_datetime("2026-12-31T20:00:00Z"))  # 31 days: past retention, not past 45
+        self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2"})
+        self.fetcher.listings["capone"] = partial()
+        later = dates.to_datetime("2027-01-15T20:00:00Z")  # 46 days after 2 was last seen
+        self.run_once(now=later)
+        self.assertEqual(set(self.state.seen["fake/capone"]), {"1"})
+        # If it shows up again it is "new", but far too old to send
+        self.fetcher.listings["capone"] = Listing([job(1, posted=old), job(2, posted=old)], complete=False)
+        r, sent, n = self.run_once(now=later + timedelta(hours=1))
+        self.assertEqual(n.sent, [])
+
     def test_blocked_listing_is_recorded_as_blocked(self):
         from jobnoti.http import Blocked
         self.seed()

@@ -575,6 +575,12 @@ class Runner:
         st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete and not shrunk)
         if listing.complete and not shrunk:
             st.prune_seen(b.key, self.now, self.cfg["seen_retention_days"])
+        elif not shrunk:
+            # A partial read (stopped at seen or too-old postings) cannot tell which ids left the board, so
+            # without this the ids of such boards were never forgotten (Workday, SmartRecruiters,
+            # Eightfold, Oracle). An id unseen this long can only come back as a posting older than
+            # max_age_days, which the age check drops before any detail is fetched.
+            st.prune_seen(b.key, self.now, self.cfg["seen_retention_days"] + self.cfg["max_age_days"] + 1)
         if shrunk:
             self.report.boards_suspect.append((b, f"listing shrank from {prev} to {listed}"))
         st.record_ok(b.key, listed if listing.complete and not shrunk else max(prev, listed), self.now)
