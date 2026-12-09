@@ -1,0 +1,112 @@
+# Candidate boards for big employers' own careers sites, checked with:
+#   python -m jobnoti check --companies data/candidates.yaml
+# Ones that answer are copied into data/companies_master.csv (then gen-companies).
+
+Candidates:
+  Own sites:
+    - company: Amazon
+      board: amazon/amazon
+    - company: Alphabet (Google)
+      board: google/google
+    - company: Apple Inc.
+      board: apple/apple
+    - company: Microsoft
+      board: eightfold/apply.careers.microsoft.com
+    - company: Uber
+      board: uber/uber
+    - company: Oracle Corporation
+      board: oraclecloud/eeho.fa.us2.oraclecloud.com
+    - company: SAP
+      board: successfactors/jobs.sap.com
+    - company: Deloitte
+      board: eightfold/deloitte
+    - company: American Express
+      board: eightfold/aexp
+    - company: SAIC
+      board: workday/saic.wd1.myworkdayjobs.com
+    - company: Navy Federal Credit Union
+      board: phenom/careers.navyfederal.org
+    - company: Dell Technologies
+      board: radancy/jobs.dell.com
+    - company: Dell Technologies
+      board: phenom/jobs.dell.com
+    - company: Lockheed Martin
+      board: radancy/www.lockheedmartinjobs.com
+    - company: Lockheed Martin
+      board: phenom/www.lockheedmartinjobs.com
+    - company: Texas Instruments
+      board: radancy/careers.ti.com
+    - company: Texas Instruments
+      board: phenom/careers.ti.com
+    - company: Check Point
+      board: radancy/careers.checkpoint.com
+    - company: Check Point
+      board: phenom/careers.checkpoint.com
+    - company: UnitedHealth Group
+      board: radancy/careers.unitedhealthgroup.com
+    - company: UnitedHealth Group
+      board: phenom/careers.unitedhealthgroup.com
+    - company: Aetna (CVS)
+      board: radancy/jobs.cvshealth.com
+    - company: Aetna (CVS)
+      board: phenom/jobs.cvshealth.com
+    - company: Kaiser Permanente
+      board: radancy/www.kaiserpermanentejobs.org
+    - company: Kaiser Permanente
+      board: phenom/www.kaiserpermanentejobs.org
+    - company: Johnson & Johnson
+      board: radancy/www.careers.jnj.com
+    - company: Johnson & Johnson
+      board: phenom/www.careers.jnj.com
+    - company: Cleveland Clinic
+      board: radancy/jobs.clevelandclinic.org
+    - company: Cleveland Clinic
+      board: phenom/jobs.clevelandclinic.org
+    - company: HCA Healthcare
+      board: radancy/careers.hcahealthcare.com
+    - company: HCA Healthcare
+      board: phenom/careers.hcahealthcare.com
+    - company: Mayo Clinic
+      board: radancy/jobs.mayoclinic.org
+    - company: Mayo Clinic
+      board: phenom/jobs.mayoclinic.org
+    - company: United Parcel Service
+      board: radancy/www.jobs-ups.com
+    - company: United Parcel Service
+      board: phenom/www.jobs-ups.com
+    - company: Union Pacific Corporation
+      board: radancy/www.up.jobs
+    - company: Union Pacific Corporation
+      board: phenom/www.up.jobs
+    - company: Marriott International
+      board: radancy/careers.marriott.com
+    - company: Marriott International
+      board: phenom/careers.marriott.com
+    - company: Best Buy
+      board: radancy/jobs.bestbuy.com
+    - company: Best Buy
+      board: phenom/jobs.bestbuy.com
+    - company: Publix
+      board: radancy/jobs.publix.com
+    - company: Publix
+      board: phenom/jobs.publix.com
+    - company: Walmart
+      board: radancy/careers.walmart.com
+    - company: Walmart
+      board: phenom/careers.walmart.com
+    - company: SAIC
+      board: radancy/jobs.saic.com
+    - company: SAIC
+      board: phenom/jobs.saic.com
+    - company: Navy Federal Credit Union
+      board: radancy/careers.navyfederal.org
+    - company: Navy Federal Credit Union
+      board: phenom/careers.navyfederal.org
+    - company: Los Alamos National Laboratory
+      board: radancy/lanl.jobs
+    - company: Los Alamos National Laboratory
+      board: phenom/lanl.jobs
+    - company: IBM
+      board: radancy/www.ibm.com
+    - company: IBM
+      board: phenom/www.ibm.com

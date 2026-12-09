@@ -52,7 +52,7 @@ def _load(args, profiles_filter: str | None = None):
         cfg["profiles"] = [p for p in cfg["profiles"] if p.name.lower() in wanted]
         if not cfg["profiles"]:
             raise ConfigError(f"no profile named {profiles_filter!r}")
-    return cfg, _select(load_companies(args.companies), getattr(args, "only", None))
+    return cfg, _select(load_companies(getattr(args, "check_companies", None) or args.companies), getattr(args, "only", None))
 
 
 STATUS_THREAD = "job-noti status"
@@ -474,6 +474,7 @@ def main(argv=None) -> int:
 
     c = sub.add_parser("check", help="test every board and report dead or empty ones")
     c.add_argument("--only", help=only_help)
+    c.add_argument("--companies", dest="check_companies", help="check this companies file instead (e.g. data/candidates.yaml)")
     c.add_argument("--report", help="also write the report to this file")
     c.add_argument("--json", help="also write per-board rows as JSON")
     c.add_argument("--titles", help="also write every posting's board, title and location (TSV)")

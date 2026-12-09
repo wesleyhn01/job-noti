@@ -1,4 +1,5 @@
-"""Eightfold AI career sites. Board = subdomain (`netflix` -> netflix.eightfold.ai).
+"""Eightfold AI career sites. Board = subdomain (`netflix` -> netflix.eightfold.ai) or a full host
+(`apply.careers.microsoft.com`) for sites served on the company's own domain.
 
 - Domain: the careers page embeds `domain=<company domain>`; it may redirect to a custom host
   (netflix.eightfold.ai/careers -> explore.jobs.netflix.net/careers), which is followed.
@@ -47,6 +48,10 @@ def _desc(positions, after=None, strict_sample: bool = False) -> bool:
     return all(a >= b for a, b in zip(ts, ts[1:]))
 
 
+def _base(board: str) -> str:
+    return f"https://{board}" if "." in board else f"https://{board}.eightfold.ai"
+
+
 class Eightfold(Fetcher):
     name = "eightfold"
 
@@ -59,7 +64,7 @@ class Eightfold(Fetcher):
         hit = self.cache.get(key)
         if hit and hit.get("domain"):
             return hit["domain"]
-        resp = self.http.get(f"https://{board}.eightfold.ai/careers", headers={"Accept": "text/html"})
+        resp = self.http.get(f"{_base(board)}/careers", headers={"Accept": "text/html"})
         if resp.status_code in (404, 410):
             raise BoardGone("eightfold: /careers HTTP 404")
         for rx in _DOMAIN_RES:
@@ -95,7 +100,7 @@ class Eightfold(Fetcher):
         return found, data
 
     def list_jobs(self, board, cutoff_days=None, known=None):
-        base = f"https://{board}.eightfold.ai"
+        base = _base(board)
         domain = self._domain(board)
         q = f"domain={quote(domain)}"
         jobs: dict[str, Job] = {}
@@ -176,7 +181,7 @@ class Eightfold(Fetcher):
             )
 
     def detail(self, board, job):
-        base = f"https://{board}.eightfold.ai"
+        base = _base(board)
         q = f"domain={quote(self._domain(board))}"
         path = f"/api/pcsx/jobs/{quote(job.id)}" if job.extra.get("pcsx") else f"/api/apply/v2/jobs/{quote(job.id)}"
         resp = self.http.get(f"{base}{path}?{q}")
