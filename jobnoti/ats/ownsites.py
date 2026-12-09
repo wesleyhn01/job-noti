@@ -343,3 +343,73 @@ class USAJobs(Fetcher):
             if not items or page * self.PAGE >= total:
                 break
         return Listing(list(jobs.values()))
+
+
+class Avature(Fetcher):
+    """Avature career sites (MetLife, Delta, Goldman Sachs, Epic, Synopsys, ...). Board = host, or host/portal
+    when the portal is not one of the usual ones ("metlife.avature.net/en_US/careers").
+    Listing: GET /{portal}/SearchJobs?jobRecordsPerPage=50&jobOffset=N (HTML; job links end in
+    /JobDetail/<slug>/<id>). Detail: the job page (JSON-LD when present, else its text)."""
+
+    name = "avature"
+    PAGE = 50
+    MAX_PAGES = 80
+    PORTALS = ("careers", "en_US/careers", "en_US/External", "External", "jobs", "en_US/jobs", "Careers")
+    _LINK = re.compile(r'<a\b[^>]*href="([^"]*/JobDetail/[^"/]*/(\d+))"[^>]*>(.*?)</a>', re.S | re.I)
+
+    def _portal(self, board: str) -> tuple[str, str]:
+        host, _, portal = board.partition("/")
+        if portal:
+            return host, portal
+        hit = self.cache.get(f"avature-portal:{host}")
+        if hit:
+            return host, hit["portal"]
+        for p in self.PORTALS:
+            resp = self.http.get(f"https://{host}/{p}/SearchJobs?jobRecordsPerPage=10", headers=UA_HTML, ok_statuses=(403,))
+            if resp.status_code == 200 and "/JobDetail/" in resp.text:
+                self.cache[f"avature-portal:{host}"] = {"portal": p, "at": dates.iso(dates.utcnow())}
+                return host, p
+        raise BoardGone(f"avature: no job search found on {host} (set the portal: avature/{host}/<portal>)")
+
+    def list_jobs(self, board, cutoff_days=None, known=None):
+        host, portal = self._portal(board)
+        jobs: dict[str, Job] = {}
+        for page in range(self.MAX_PAGES):
+            url = f"https://{host}/{portal}/SearchJobs?jobRecordsPerPage={self.PAGE}&jobOffset={page * self.PAGE}"
+            text = self.http.get(url, headers=UA_HTML).text
+            new = 0
+            for href, jid, inner in self._LINK.findall(text):
+                title = htmlmod.unescape(re.sub(r"<[^>]+>|\s+", " ", inner)).strip()
+                if not title or jid in jobs:
+                    if jid in jobs and not jobs[jid].title and title:
+                        jobs[jid].title = title
+                    continue
+                link = htmlmod.unescape(href)
+                jobs[jid] = Job(id=jid, title=title, url=link if link.startswith("http") else f"https://{host}{link}",
+                                location="", needs_detail=True)
+                new += 1
+            if new < self.PAGE // 2:  # last page (or a page repeating the previous one)
+                break
+        if not jobs:
+            raise FetchError(f"avature: no job links on https://{host}/{portal}/SearchJobs")
+        return Listing(list(jobs.values()))
+
+    _FIELD = re.compile(r'(?is)<(?:span|div|dt|label|h\d)[^>]*>\s*(Location|Locations|City|Work Location|Job Location|'
+                        r'Date posted|Posting Date|Posted)\s*:?\s*</(?:span|div|dt|label|h\d)>\s*<(?:span|div|dd|p)[^>]*>(.*?)</')
+
+    def detail(self, board, job):
+        resp = self.http.get(job.url, headers=UA_HTML)
+        if resp.status_code != 200:
+            return job
+        ld = find_job_posting(resp.text)
+        if ld:
+            return apply_jsonld(job, ld)
+        for label, value in self._FIELD.findall(resp.text):
+            v = htmlmod.unescape(re.sub(r"<[^>]+>|\s+", " ", value)).strip()
+            if label.lower().startswith(("loc", "city", "work", "job")) and v and not job.location:
+                job.location = v
+            elif v and not job.posted_at:
+                job.posted_at = dates.normalize(v)
+        m = re.search(r'(?is)<(?:div|section)[^>]*class="[^"]*(?:article__content|job-description|description)[^"]*"[^>]*>(.*?)</(?:div|section)>\s*</', resp.text)
+        job.description_html = m.group(1) if m else job.description_html
+        return job

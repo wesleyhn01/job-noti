@@ -95,6 +95,7 @@ HOST_MARKERS = [
     ("jibe", re.compile(r"jibeapply\.com|jibecdn\.com|\bjibe\b[^<]{0,40}(?:search|careers)", re.I)),
     ("successfactors", re.compile(r"rmkcdn\.successfactors\.com|jobs2web\.com|j2w\.", re.I)),
     ("radancy", re.compile(r"tbcdn\.talentbrew\.com|talentbrew|/search-jobs/results", re.I)),
+    ("avature", re.compile(r"avature\.net|avaturecdn|/SearchJobs\b|/JobDetail/", re.I)),
 ]
 IGNORE_SLUGS = {"embed", "jobs", "job", "careers", "career", "search", "api", "static", "assets", "www", "apply",
                 "home", "en", "us", "login", "signin", "privacy", "cdn", "images", "img", "js", "css"}
