@@ -96,6 +96,18 @@ Software	Quantitative Developer - Python
 Software	Senior Software Engineer, Marketing Technology
 Software	Sitec Configuration As Code Automation Engineer Macdill Afb
 Software	(Senior/Junior AI Inference Reliability Engineer, Compute Infra
+# Reversed word order (role, then specialty)
+Software	Engineer II, Software
+Software	Senior Engineer - Software
+Software	Engineer (Software)
+Software	Engineer 3, Software
+Software	Engineer, Cloud Infrastructure
+Software	Engineer III - Data
+Software	Lead Engineer - Full Stack
+Software	Developer II, Mobile
+Software	Engineer, Sr. Software
+Software	Engineer: Machine Learning
+
 # --- Software + Cybersecurity --------------------------------------------------------------------
 Software,Cybersecurity	Senior Security Automation Software Engineer
 Software,Cybersecurity	Security Software Engineer
@@ -134,6 +146,10 @@ Cybersecurity	Security Researcher
 Cybersecurity	Information Assurance Specialist
 Cybersecurity	CISO
 Cybersecurity	FedRAMP Compliance Analyst
+# Reversed word order (role, then specialty)
+Cybersecurity	Engineer, Information Security
+Cybersecurity	Senior Analyst - Security
+
 # --- Cybersecurity + IT --------------------------------------------------------------------------
 Cybersecurity,IT	IT Security Analyst
 Cybersecurity,IT	Risk Analyst - IT Risk
@@ -173,6 +189,10 @@ IT	IT Systems Engineer
 IT	Business Technology Engineer II
 IT	Information Technology Specialist
 IT	Endpoint Engineer
+# Reversed word order (role, then specialty)
+IT	Systems Engineer - Linux
+IT	Systems Administrator, Windows
+
 # --- Data (new category) -------------------------------------------------------------------------
 Data	Data Scientist
 Data	Senior Data Scientist, Guest & Host
@@ -265,6 +285,16 @@ Data,Software	Research Engineer/Research Scientist-Post Training, Proactivity
 -	Principal Scientist I, Biologics Drug Product Development
 -	Research Scientist, Protein Engineering
 -	Senior Scientist, Analytical Chemistry
+# Reversed word order (role, then specialty)
+-	Engineer, Data Center Operations
+-	Engineer, Application Support
+-	Engineer II, Electrical
+-	Engineer (Hardware)
+-	Engineer, Manufacturing (Platform)
+-	Engineer II - Web Content Marketing
+-	Specialist, Security
+-	Analyst - Physical Security
+
 # --- none: sales, marketing, product/program management, recruiting ----------------------------
 -	Enterprise Account Executive (Cyber)
 -	Sr Enterprise Account Exec, Cybersecurity (Fed - COCOM/SOF)
