@@ -78,9 +78,19 @@ def parse_place(text: str) -> Place:
     low = t.lower()
     parts = [x.strip() for x in re.split(r",", t) if x.strip() and not re.fullmatch(r"[\d -]{3,}", x.strip())]
     last = parts[-1] if parts else ""
+    # The US format "City, ST" (optionally "..., US"/"USA") wins over a country name inside the city
+    # ("Mexico, MO", "Peru, IN"). A state code that is also a country code (IN India, CO Colombia, ...)
+    # after a short region code is that country instead ("Chennai, TN, IN"), not after a county
+    # ("Indianapolis, Marion, IN").
+    core = parts[:-1] if len(parts) >= 3 and US_WORDS.fullmatch(last) else parts
+    st = core[-1] if core else ""
+    us_style = (len(core) >= 2 and st in STATES and st == st.upper()
+                and (st not in NON_US_CODES or len(core) == 2 or not re.fullmatch(r"[A-Z]{2,3}", core[-2])))
     # Country from the last part ("..., CA" after a province, "..., IN" after "TN", "Germany")
     no_state_names = _NAME_RE.sub(" ", low)  # "New Mexico" is not Mexico
-    if any(re.search(rf"\b{re.escape(c)}\b", no_state_names) for c in NON_US):
+    if us_style:
+        pass
+    elif any(re.search(rf"\b{re.escape(c)}\b", no_state_names) for c in NON_US):
         p.us = False
     elif len(parts) >= 3 and last.upper() in NON_US_CODES:
         p.us = False
