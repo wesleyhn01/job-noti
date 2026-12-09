@@ -73,6 +73,9 @@ class State:
         os.makedirs(d, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".state-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            # Keep sort_keys=True: checkpoints run while fetcher threads add keys to `cache`, and sorting
+            # copies each dict's items in one step. Without it, a save during a run can fail with
+            # "dictionary changed size during iteration".
             json.dump(self.to_dict(), f, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             f.write("\n")
         os.replace(tmp, path)
