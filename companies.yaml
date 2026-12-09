@@ -3,7 +3,7 @@
 # "companies.yaml entry" is filled and Status is "Live (jobs on Nov 29)" or "Confirmed").
 #
 # Each entry: company (shown in alerts) and board (ats/board-id). Add `enabled: false` to pause one.
-# 1034 boards.
+# 1043 boards.
 
 Technology:
   Big Tech & Internet:
@@ -306,6 +306,8 @@ Technology:
       board: greenhouse/hubspotjobs
     - company: Intercom
       board: greenhouse/intercom
+    - company: Intuit
+      board: radancy/jobs.intuit.com
     - company: Ironclad
       board: ashby/ironcladhq
     - company: Klaviyo
@@ -358,12 +360,16 @@ Technology:
       board: greenhouse/smartsheet
     - company: Squarespace
       board: greenhouse/squarespace
+    - company: Synopsys
+      board: radancy/careers.synopsys.com
     - company: Trimble Inc.
       board: workday/trimble.wd1.myworkdayjobs.com
     - company: Twilio
       board: greenhouse/twilio
     - company: UKG
       board: eightfold/ukg
+    - company: Veeam
+      board: radancy/careers.veeam.com
     - company: Verkada
       board: greenhouse/verkada
     - company: Watershed
@@ -949,6 +955,8 @@ Financial Services:
       board: workday/fiserv.wd5.myworkdayjobs.com
     - company: iCapital
       board: greenhouse/icapitalnetwork
+    - company: Jack Henry & Associates
+      board: radancy/careers.jackhenry.com
     - company: LendingClub
       board: workday/lendingclub.wd1.myworkdayjobs.com
     - company: Lithic
@@ -1527,6 +1535,8 @@ Healthcare:
       board: workday/lilly.wd115.myworkdayjobs.com
     - company: Merck & Co.
       board: phenom/jobs.merck.com
+    - company: Mettler Toledo
+      board: avature/mt.avature.net
     - company: Moderna
       board: workday/modernatx.wd1.myworkdayjobs.com
     - company: Novartis
@@ -1539,6 +1549,8 @@ Healthcare:
       board: workday/roche.wd3.myworkdayjobs.com
     - company: Sanofi
       board: workday/sanofi.wd3.myworkdayjobs.com
+    - company: Takeda
+      board: radancy/jobs.takeda.com
     - company: Thermo Fisher Scientific
       board: workday/thermofisher.wd5.myworkdayjobs.com
     - company: Vertex Pharmaceuticals
@@ -1908,6 +1920,8 @@ Energy & Utilities:
       board: jibe/careers.exeloncorp.com
     - company: NiSource
       board: workday/nisource.wd1.myworkdayjobs.com
+    - company: PG&E Corporation
+      board: radancy/jobs.pge.com
     - company: PPL Corporation
       board: jibe/careers.pplweb.com
     - company: Public Service Enterprise Group
@@ -1997,6 +2011,8 @@ Retail & Consumer:
   Restaurants:
     - company: Chick-fil-A
       board: jibe/careers.chick-fil-a.com
+    - company: Chipotle Mexican Grill
+      board: radancy/jobs.chipotle.com
     - company: Domino's
       board: smartrecruiters/Dominos
     - company: Dutch Bros
@@ -2036,6 +2052,8 @@ Retail & Consumer:
       board: jibe/careers.footlocker.com
     - company: Gap Inc
       board: workday/gapinc.wd1.myworkdayjobs.com
+    - company: Genuine Parts Company
+      board: radancy/jobs.genpt.com
     - company: Giant Eagle
       board: phenom/jobs.gianteagle.com
     - company: H-E-B

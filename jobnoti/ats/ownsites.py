@@ -364,7 +364,17 @@ class Avature(Fetcher):
         hit = self.cache.get(f"avature-portal:{host}")
         if hit:
             return host, hit["portal"]
-        for p in self.PORTALS:
+        # The portal path from the site's own links ("/en_US/careers/SearchJobs", "/MetLifeCareers/SearchJobs")
+        tried = []
+        for start in (f"https://{host}/", f"https://{host}/careers"):
+            try:
+                page = self.http.get(start, headers=UA_HTML, ok_statuses=(403,))
+            except FetchError:
+                continue
+            for m in re.finditer(r'(?:https?://[^/"\']+)?/([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)?)/(?:SearchJobs|JobDetail)\b', page.text):
+                if m.group(1) not in tried:
+                    tried.append(m.group(1))
+        for p in tried + [p for p in self.PORTALS if p not in tried]:
             resp = self.http.get(f"https://{host}/{p}/SearchJobs?jobRecordsPerPage=10", headers=UA_HTML, ok_statuses=(403,))
             if resp.status_code == 200 and "/JobDetail/" in resp.text:
                 self.cache[f"avature-portal:{host}"] = {"portal": p, "at": dates.iso(dates.utcnow())}
