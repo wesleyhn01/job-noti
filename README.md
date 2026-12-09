@@ -424,15 +424,17 @@ Everything here costs nothing. What decides the setup is Workday: its Cloudflare
 runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and
 whether it does for you shows on the first real run.
 
-**Current setup (December 2026): GitHub's runners, Workday unconfirmed.** The workflow runs on
-GitHub-hosted runners for now. Whether Workday's Cloudflare blocks them shows on the first run with
-secrets set: look for "skipped (platform blocking the runner)" in the run log or `blocked` rows in
-`check`. Workday is ~430 of the boards (Capital One, Booz Allen, Leidos, CACI, Northrop, RTX, GDIT…),
-so if it is blocked, move the runs to a machine at home with option 2: a Mac left on 24/7 works the
-same as a home-lab server (Settings → Actions → Runners → New self-hosted runner → macOS, label
-`job-noti`, `./svc.sh install && ./svc.sh start`, Python 3.10+ from python.org or Homebrew, and in
-System Settings → Energy turn on "Prevent automatic sleeping"), then set the `RUNNER_LABEL` variable
-to `job-noti`. Nothing else changes.
+**Current setup (December 2026): GitHub's runners, and Workday blocks them.** The workflow runs on
+GitHub-hosted runners for now. A `check` on a GitHub runner on Dec 9, 2026 confirmed what
+job-board-aggregator reported: Workday's Cloudflare answered **394 of the 430 Workday boards** with a
+bot challenge (HTTP 429), among them Capital One, Booz Allen, Leidos, CACI, Northrop, RTX, GDIT, Cisco
+and Nvidia. Every other platform read normally (475 boards, ~170,000 postings). The run copes (after 5
+blocked boards in a row the rest of Workday is skipped for that run, so it costs almost nothing), but
+**Workday jobs only arrive once the runs move to a machine at home** with option 2. A Mac left on
+24/7 works the same as a home-lab server: Settings → Actions → Runners → New self-hosted runner →
+macOS, add the label `job-noti`, `./svc.sh install && ./svc.sh start`, Python 3.10+ (python.org or
+Homebrew), and in System Settings → Energy turn on "Prevent automatic sleeping"; then set the
+`RUNNER_LABEL` variable to `job-noti`. Nothing else changes.
 
 **1. Public repository + GitHub-hosted runners.** Public repositories get unlimited free Actions
 minutes, so hourly runs cost nothing: set `RUNNER_LABEL` = `ubuntu-latest` (the hourly cron then
@@ -506,7 +508,7 @@ Pull the repository now and then for updates. On Windows, Task Scheduler does th
 
 ## Known limitations
 
-- **Workday may block GitHub's runners**: see *Running it for free*. Blocked boards are reported as
+- **Workday blocks GitHub's runners** (394 of 430 boards on Dec 9, 2026): see *Running it for free*. Blocked boards are reported as
   `blocked`, never as closed jobs.
 - **Workday paging stops early:** after 3 consecutive pages (60 postings) all older than 15 days, or
   1 page all already seen (`workday_known_stop_pages`). Its order is newest-first but not strictly (7
