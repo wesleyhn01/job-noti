@@ -3,7 +3,7 @@
 # "companies.yaml entry" is filled and Status is "Live (jobs on Nov 29)" or "Confirmed").
 #
 # Each entry: company (shown in alerts) and board (ats/board-id). Add `enabled: false` to pause one.
-# 911 boards.
+# 920 boards.
 
 Technology:
   Big Tech & Internet:
@@ -1227,6 +1227,27 @@ Aerospace & Defense:
       board: greenhouse/vardaspace
     - company: Vast
       board: greenhouse/vast
+
+Government & Public Sector:
+  Federal Agencies (via USAJOBS):
+    - company: 18F / GSA TTS
+      board: usajobs/Organization=GS&JobCategoryCode=2210;1550;0854
+    - company: CISA
+      board: usajobs/Organization=HS&Keyword=CISA&JobCategoryCode=2210;1550;0854
+    - company: Department of Defense (civilian)
+      board: usajobs/Organization=DD&JobCategoryCode=2210;1550;0854
+    - company: Department of Veterans Affairs
+      board: usajobs/Organization=VA&JobCategoryCode=2210;1550;0854
+    - company: DHS
+      board: usajobs/Organization=HS&JobCategoryCode=2210;1550;0854
+    - company: FBI
+      board: usajobs/Organization=DJ02&JobCategoryCode=2210;1550;0854
+    - company: IRS
+      board: usajobs/Organization=TR93&JobCategoryCode=2210;1550;0854
+    - company: NASA
+      board: usajobs/Organization=NN&JobCategoryCode=2210;1550;0854
+    - company: US Army Cyber Command
+      board: usajobs/Organization=AR&JobCategoryCode=2210;1550;0854
 
 Healthcare:
   Health Insurers:

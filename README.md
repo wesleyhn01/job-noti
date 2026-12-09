@@ -225,50 +225,54 @@ profile two people follow is in both messages, with each one's own score and rea
 
 ## Profiles (`profiles.yaml`)
 
+Five settings, all optional. **A setting you leave out lets everything through**: no `salary` means a
+$60k and a $160k job both pass (as long as the rest fits). A job that does not state something (no
+pay listed, no location, no level in the title) also passes that setting, so nothing is lost for
+missing data.
+
 ```yaml
 profiles:
   - name: Virginia SWE
-    categories: [Software]
-    title_include: ['software (engineer|developer|development)', '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b']
-    locations: [VA]
+    titles: [Software]
+    location: [VA]
 
   - name: Tech 115K+
-    categories: [Software, Cybersecurity, IT]
-    min_salary: 115k
-    unknown_salary: exclude
+    titles: [Software, Cybersecurity, IT]
+    salary: 115k
+    location: [US, Remote US]
 
-  - name: Remote entry-level, no clearance        # more examples
-    locations: [Remote US]
-    workplace: [remote]
-    max_years: 2
-    clearance: exclude
-    title_exclude: ['senior|staff|principal|lead|manager|director']
-    mention: ['$DISCORD_USER_IDS_FRIEND']
+  - name: Entry-level DMV, hybrid or remote      # more examples
+    titles: [Software, "salesforce administrator"]
+    location: [VA, DC, MD]
+    workplace: [hybrid, remote]
+    experience: [intern, junior, associate]
 ```
 
 | Setting | What it does |
 |---|---|
 | `name` | shown in the alert footer (required, unique) |
-| `categories` | title categories from `config.yaml`: `Software`, `Cybersecurity`, `IT`, `Data` (data/ML/research scientists, data analysts, analytics, BI) (default: all) |
-| `title_include` / `title_exclude` | regexes; the title must match one / must match none |
-| `companies` / `exclude_companies` | company names; whole words of the name are enough (`capital` matches Capital One, `ge` does not match Edgewater) |
-| `sectors` | sector or sub-sector names from `companies.yaml` (e.g. `Financial Services`) |
-| `locations` | any of: a state (`VA`, `Virginia`), `US`, `Remote` (remote anywhere), `Remote US`, a city or country (`Arlington, VA`, `Austin`, `Canada`), or `/regex/` |
-| `exclude_locations` | same kinds; drops those locations (a posting with no location left is dropped) |
-| `workplace` | any of `remote`, `hybrid`, `onsite` |
-| `min_salary` | yearly USD, `115000` or `115k`; hourly pay counts ×2080, monthly ×12 |
-| `salary_basis` | which part of a range must reach `min_salary`: `mid` (default: $100k–$130k counts as $115k), `min`, `max` |
-| `max_years` | skip postings asking for more years of experience |
-| `clearance` | `exclude`: skip jobs needing Secret / Top Secret / TS-SCI / polygraph; `only`: just those (Public Trust is not counted) |
-| `unknown_location` / `unknown_workplace` / `unknown_salary` | `include` (default) or `exclude` a posting that does not state it |
-| `mention` | who this profile pings: user ids, or `$NAME` of an env var / secret holding ids (add `NAME: ${{ secrets.NAME }}` to the workflow's Run step) |
-| `enabled` | `false` pauses the profile |
+| `titles` | title categories from `config.yaml` (`Software`, `Cybersecurity`, `IT`, `Data`) and/or words a title must contain (`"salesforce administrator"`) |
+| `salary` | yearly USD minimum, `115000` or `115k`; hourly pay counts ×2080, monthly ×12. Jobs with no pay listed are still reported |
+| `location` | states (`VA` or `Virginia`), cities (`Arlington, VA`, `Austin`), `US`, `Remote` (anywhere), `Remote US`, countries (`Canada`), or `/regex/` |
+| `workplace` | any of `remote`, `hybrid`, `in-office` (or `onsite`) |
+| `experience` | levels from the title (and years asked, when the title has none): `intern`, `junior` (entry, new grad, I), `associate`, `mid` (II), `senior` (Sr, III, lead), `staff` (principal), `manager` (director, VP). `above` = mid and over, `senior+` = senior and over |
+
+Advanced settings (rarely needed): `title_include` / `title_exclude` (regexes), `companies` /
+`exclude_companies` (whole words of the name: `capital` matches Capital One), `sectors` (from
+`companies.yaml`), `exclude_locations`, `max_years`, `clearance` (`exclude` skips Secret / TS / TS-SCI /
+polygraph jobs, `only` keeps just those), `salary_basis` (`mid` default: $100k–$130k counts as $115k;
+`min`, `max`), `unknown_salary` / `unknown_location` / `unknown_workplace` (`include` default, or
+`exclude`), `mention` (Discord user ids or `$SECRET_NAME`), `enabled: false`. The older names
+(`categories`, `locations`, `min_salary`) still work.
 
 How matching works:
 
-- **Locations:** "McLean, VA", "US-VA-Reston", "Tulsa, OK, US, 74101", "Arlington, Virginia" and
-  major metros ("San Francisco Bay Area", "NYC") are all understood; "Toronto, ON, CA" is Canada,
-  not California. A posting with several locations matches if any of them does.
+- **Locations:** "McLean, VA", "Richmond VA", "VA-Springfield", "US-VA-Reston", "Tulsa, OK, US, 74101",
+  "Arlington, Virginia", bare cities and counties ("Reston", "Fairfax County", ~1,000 US cities in
+  `jobnoti/gazetteer.py`) and metros ("San Francisco Bay Area", "NYC") are all understood; "Toronto,
+  ON, CA" is Canada, not California, and "Bengaluru" or "London" alone is abroad. A name shared by
+  several states ("Arlington", "Springfield", bare "Washington" = DC or WA) matches each of them. A
+  posting with several locations matches if any of them does.
 - **Workplace** comes from the platform when it has a field for it (Ashby, Lever, SmartRecruiters,
   Eightfold, Comeet, Workable, Dayforce, JSON-LD), else from the location/title ("Remote (U.S.)",
   "(Hybrid)"), else from explicit description phrases ("this role is hybrid", "3 days a week in the office").
@@ -301,9 +305,14 @@ generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 | `python -m jobnoti recap [--dry-run]` | send each person their weekly recap now (it also goes out by itself, `recap_day`) |
 | `python -m jobnoti stats [--days 7] [--markdown]` | minutes this month, runs, finds, scores per person, from the `Stats` and `Jobs` tabs |
 | `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
+| `python -m jobnoti check --companies data/candidates.yaml` | test boards from another file (candidate own-site boards) |
+| `python -m jobnoti discover [--shard 1/2] [--only 'Name,Name']` | find job boards for CSV companies that have none: verifies CSV leads, looks the website up on Wikidata, crawls its careers pages for ~30 ATS signatures, probes Greenhouse/Lever/Ashby/SmartRecruiters/Workable slugs, and test-reads every candidate; writes `discover.json` |
+| `python -m jobnoti discover-apply discover.json [...]` | write the verified boards into the CSV (Status `Confirmed`) and regenerate `companies.yaml` |
 | `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 
-All of them except `gen-companies` can be started from **Actions → Job alerts → Run workflow**.
+All of them except `gen-companies` and `discover-apply` can be started from **Actions → Job alerts →
+Run workflow** (extra flags go in the `args` box; `check` and `discover` upload their reports as an
+artifact). Most careers sites are only reachable from an open network, so run `discover` there.
 Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHOOK_URL` for `run`
 (`delivery: discord`) or `GOOGLE_SERVICE_ACCOUNT_JSON` and `JOB_SHEET_ID` (`delivery: sheet`).
 
@@ -399,6 +408,12 @@ and never marks a board; if Workday blocks one, the rest are skipped for that ru
 | successfactors | 19 | `https://{host}/sitemap.xml` (Google Jobs RSS) | job page `datePosted` if the feed has none |
 | taleo | 10 | `/careersection/rest/jobboard/searchjobs` | `jobdetail.ftl` |
 | dayforce, comeet, oraclecloud, bamboohr, recruitee, breezy, cornerstone | 1–4 each | ported from open-jobs | where needed |
+| amazon | 1 | `amazon.jobs/en/search.json?sort=recent`, 100 per page, newest first | not needed |
+| apple | 1 | `jobs.apple.com/api/v1/search` (CSRF token first), newest first | `/api/v1/jobDetails/{id}` |
+| google | 1 | careers results page data (`ds:1`), `sort_by=date` | job page |
+| uber | 1 | `POST uber.com/api/loadSearchJobsResults` | not needed |
+| radancy (TalentBrew) | own hosts | `https://{host}/search-jobs/results`, 100 per page | job page JSON-LD |
+| usajobs | 9 agencies | `data.usajobs.gov/api/search` (needs a free key: `USAJOBS_API_KEY` + `USAJOBS_EMAIL` secrets; without one these boards read as empty) | not needed |
 
 Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) and
 [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator), taking the cheaper
@@ -409,6 +424,16 @@ method where they differ.
 Everything here costs nothing. What decides the setup is Workday: its Cloudflare may block GitHub's
 runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and
 whether it does for you shows on the first real run.
+
+**Current setup (December 2026): GitHub's runners, Workday unconfirmed.** The workflow runs on
+GitHub-hosted runners for now. Whether Workday's Cloudflare blocks them shows on the first run with
+secrets set: look for "skipped (platform blocking the runner)" in the run log or `blocked` rows in
+`check`. Workday is ~430 of the boards (Capital One, Booz Allen, Leidos, CACI, Northrop, RTX, GDIT…),
+so if it is blocked, move the runs to a machine at home with option 2: a Mac left on 24/7 works the
+same as a home-lab server (Settings → Actions → Runners → New self-hosted runner → macOS, label
+`job-noti`, `./svc.sh install && ./svc.sh start`, Python 3.10+ from python.org or Homebrew, and in
+System Settings → Energy turn on "Prevent automatic sleeping"), then set the `RUNNER_LABEL` variable
+to `job-noti`. Nothing else changes.
 
 **1. Public repository + GitHub-hosted runners.** Public repositories get unlimited free Actions
 minutes, so hourly runs cost nothing: set `RUNNER_LABEL` = `ubuntu-latest` (the hourly cron then

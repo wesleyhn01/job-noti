@@ -53,6 +53,9 @@ jobs:
       DIGEST_AFTER: ${{ github.event.schedule == '17 * * * *' && 'true' || 'false' }}
       ALL_BOARDS: ${{ github.event.inputs.all_boards == 'true' && '--all-boards' || '' }}
       EXTRA_ARGS: ${{ github.event.inputs.args || '' }}
+      # Optional: free key from developer.usajobs.gov turns on the federal-agency boards (usajobs/...).
+      USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+      USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
     steps:
       - name: Note the start time and runner (for the Stats tab)
         run: |

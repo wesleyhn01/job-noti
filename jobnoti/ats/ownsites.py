@@ -324,3 +324,57 @@ class Radancy(Fetcher):
         if resp.status_code != 200:
             return job
         return apply_jsonld(job, find_job_posting(resp.text))
+
+
+class USAJobs(Fetcher):
+    """USAJOBS (federal jobs: DoD, VA, DHS, NASA, IRS, ...). Board = a search query string for
+    data.usajobs.gov/api/search, e.g. "Organization=VA&JobCategoryCode=2210" (2210 = IT management,
+    1550 = computer science, 0854 = computer engineering). Needs a free API key from
+    developer.usajobs.gov: set USAJOBS_API_KEY and USAJOBS_EMAIL (the e-mail the key was issued to)."""
+
+    name = "usajobs"
+    PAGE = 500
+    MAX_PAGES = 20
+    UNITS = {"PA": "year", "PH": "hour", "PD": "day", "PW": "week", "BW": "week", "PM": "month"}
+
+    def list_jobs(self, board, cutoff_days=None, known=None):
+        import os
+
+        from ..extract import make_salary
+        key, email = os.environ.get("USAJOBS_API_KEY"), os.environ.get("USAJOBS_EMAIL")
+        if not key or not email:
+            # No key yet: an empty, incomplete listing (nothing ages out); the README says how to add one.
+            return Listing([], complete=False)
+        headers = {"Authorization-Key": key, "User-Agent": email, "Host": "data.usajobs.gov"}
+        jobs: dict[str, Job] = {}
+        for page in range(1, self.MAX_PAGES + 1):
+            q = f"{board}&ResultsPerPage={self.PAGE}&Page={page}&SortField=opendate&SortDirection=desc"
+            data = json_of(self.http.get(f"https://data.usajobs.gov/api/search?{q}", headers=headers))
+            res = (data or {}).get("SearchResult") if isinstance(data, dict) else None
+            items = (res or {}).get("SearchResultItems") if isinstance(res, dict) else None
+            if not isinstance(items, list):
+                raise FetchError(f"usajobs: unexpected answer ({str(data)[:80]})")
+            for it in items:
+                d = it.get("MatchedObjectDescriptor") or {}
+                jid = str(d.get("PositionID") or it.get("MatchedObjectId") or "")
+                if not jid:
+                    continue
+                pay = (d.get("PositionRemuneration") or [{}])[0]
+                det = ((d.get("UserArea") or {}).get("Details") or {})
+                duties = det.get("MajorDuties") or []
+                desc = "".join(f"<p>{x}</p>" for x in [det.get("JobSummary"), *duties, d.get("QualificationSummary")] if isinstance(x, str) and x)
+                jobs.setdefault(jid, Job(
+                    id=jid, title=(d.get("PositionTitle") or "").strip(),
+                    url=d.get("PositionURI") or f"https://www.usajobs.gov/job/{it.get('MatchedObjectId')}",
+                    location=d.get("PositionLocationDisplay") or "",
+                    posted_at=dates.normalize(d.get("PublicationStartDate")),
+                    description_html=desc or None,
+                    salary=make_salary(pay.get("MinimumRange"), pay.get("MaximumRange"), "USD",
+                                       self.UNITS.get(pay.get("RateIntervalCode"))),
+                    workplace="remote" if det.get("RemoteIndicator") else None,
+                    extra={"company": d.get("OrganizationName") or ""},
+                ))
+            total = int(((res or {}).get("SearchResultCountAll")) or 0)
+            if not items or page * self.PAGE >= total:
+                break
+        return Listing(list(jobs.values()))
