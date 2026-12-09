@@ -11,7 +11,7 @@ import re
 from urllib.parse import quote
 
 from .. import dates
-from ..http import BoardGone, FetchError
+from ..http import BoardGone, FetchError, PostingGone, json_of
 from ..models import UNCHANGED, Fetcher, Job, Listing
 
 PAGE = 100
@@ -101,7 +101,10 @@ class SmartRecruiters(Fetcher):
 
     def detail(self, board, job):
         company = job.extra.get("company") or board
-        d = self.http.get_json(f"https://api.smartrecruiters.com/v1/companies/{quote(company, safe='')}/postings/{quote(job.id, safe='')}")
+        resp = self.http.get(f"https://api.smartrecruiters.com/v1/companies/{quote(company, safe='')}/postings/{quote(job.id, safe='')}")
+        if resp.status_code in (404, 410):
+            raise PostingGone(f"smartrecruiters: posting HTTP {resp.status_code}")
+        d = json_of(resp)
         sections = ((d.get("jobAd") or {}).get("sections") or {})
         parts = []
         for key in ("jobDescription", "qualifications", "additionalInformation", "companyDescription"):

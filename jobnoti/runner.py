@@ -29,7 +29,7 @@ from .ats import make_fetchers
 from .config import Board, mentions_for
 from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
-from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
+from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http, PostingGone
 from .models import Fetcher, Job, Listing
 from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, PLATFORM_NAMES, Notification, NotifyError, pack
 from .places import detect_workplace, split_places
@@ -79,6 +79,7 @@ class RunReport:
     notified: int = 0
     send_failed: int = 0
     detail_queued: int = 0  # detail fetch failed: retried next run
+    closed: int = 0  # the posting's page answered 404/410: closed since the listing, not sent
     posting_errors: int = 0  # postings skipped because processing them raised (a bug or odd data)
     skipped_old: int = 0
     skipped_dup: int = 0
@@ -155,6 +156,9 @@ class Runner:
             return c, None
         try:
             self.fetchers[c.board.ats].detail(c.board.board, c.job)
+        except PostingGone as e:
+            self.log(f"  {c.key}: closed ({e}), not sent")
+            return c, e
         except Exception as e:
             self.log(f"  detail failed for {c.key}: {type(e).__name__}: {str(e)[:150]}")
             return c, e
@@ -183,6 +187,11 @@ class Runner:
         if err is None:
             st.pending.pop(c.key, None)
             return True
+        if isinstance(err, PostingGone):  # closed since the listing: never sent, never retried
+            st.pending.pop(c.key, None)
+            st.record_job(c.key, self.now, status="closed")
+            self.report.closed += 1
+            return False
         prev = st.pending.get(c.key) or {}
         # Running out of time is not the posting's fault: it does not use up an attempt.
         attempts = int(prev.get("attempts") or 0) + (0 if isinstance(err, BudgetExhausted) else 1)

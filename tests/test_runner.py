@@ -412,6 +412,21 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.fetcher.detail_calls, ["2", "2", "2"])
         self.assertEqual(self.state.pending, {})
 
+    def test_posting_closed_since_listed_is_dropped_not_sent(self):
+        from jobnoti.http import PostingGone
+        self.seed(capone=[job(1, needs_detail=True)])
+        self.fetcher.detail = self.failing_detail(PostingGone("workday: posting HTTP 404"))
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True)]
+        r, sent, n = self.run_once()
+        self.assertEqual(n.sent, [])
+        self.assertEqual(r.report.closed, 1)
+        self.assertEqual(r.report.detail_queued, 0)  # not retried: a closed posting does not come back
+        self.assertEqual(self.state.pending, {})
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "closed")
+        r, sent, n = self.run_once()  # still listed (stale listing): already seen, never sent
+        self.assertEqual(n.sent, [])
+        self.assertEqual(self.fetcher.detail_calls, ["2"])
+
     def test_running_out_of_time_does_not_use_a_detail_attempt(self):
         from jobnoti.http import BudgetExhausted
         self.seed(capone=[job(1, needs_detail=True)])

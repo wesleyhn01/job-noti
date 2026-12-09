@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from .. import dates
 from ..extract import make_salary, salary_span
-from ..http import FetchError
+from ..http import FetchError, PostingGone
 from ..models import UNCHANGED, Fetcher, Job, Listing
 
 
@@ -58,8 +58,8 @@ class Greenhouse(Fetcher):
 
     def detail(self, board, job):
         resp = self.http.get(f"https://boards-api.greenhouse.io/v1/boards/{quote(board, safe='')}/jobs/{quote(job.id)}?pay_transparency=true")
-        if resp.status_code >= 400:
-            return job
+        if resp.status_code in (404, 410):
+            raise PostingGone(f"greenhouse: posting HTTP {resp.status_code}")
         d = resp.json()
         if d.get("content"):
             job.description_html = html.unescape(d["content"])

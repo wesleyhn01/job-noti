@@ -17,7 +17,7 @@ import re
 import threading
 
 from .. import dates
-from ..http import BoardGone, FetchError
+from ..http import BoardGone, FetchError, PostingGone
 from ..models import Fetcher, Job, Listing
 
 PAGE = 20
@@ -221,7 +221,7 @@ class Workday(Fetcher):
         tenant = host.split(".")[0]
         resp = self.http.get(f"https://{host}/wday/cxs/{tenant}/{job.extra['site']}{job.extra['path']}", headers={"Accept": "application/json"})
         if resp.status_code in (404, 410):
-            return job
+            raise PostingGone(f"workday: posting HTTP {resp.status_code}")
         info = (resp.json() or {}).get("jobPostingInfo") or {}
         job.description_html = info.get("jobDescription") or job.description_html
         job.posted_at = dates.normalize(info.get("startDate")) or job.posted_at

@@ -38,6 +38,19 @@ class GreenhouseTest(unittest.TestCase):
         self.assertRegex(de.salary.text(), r"^\$\d+k–\$\d+k/yr$")
         self.assertNotIn("content=true", http.fake.calls[0][1])
 
+    def test_closed_posting_raises_posting_gone(self):
+        from jobnoti.http import PostingGone
+        from jobnoti.models import Job
+        f, _ = fetchers([("GET", r"/jobs/123\?pay_transparency=true", (404, {"status": 404}))])
+        with self.assertRaises(PostingGone):
+            f["greenhouse"].detail("discord", Job(id="123", title="SWE", url="u"))
+        f, _ = fetchers([("GET", r"/wday/cxs/x/Ext/job/Austin/SWE_R1", (404, ""))])
+        with self.assertRaises(PostingGone):
+            f["workday"].detail("x.wd1.myworkdayjobs.com", Job(id="R1", title="SWE", url="u", extra={"site": "Ext", "path": "/job/Austin/SWE_R1"}))
+        f, _ = fetchers([("GET", r"/postings/9", (404, {"message": "not found"}))])
+        with self.assertRaises(PostingGone):
+            f["smartrecruiters"].detail("acme", Job(id="9", title="SWE", url="u"))
+
     def test_pay_ranges_of_several_regions_become_one_span(self):
         from jobnoti.ats.greenhouse import gh_salary
         ranges = [{"min_cents": 11040000, "max_cents": 16560000, "currency_type": "USD", "title": "Colorado"},
