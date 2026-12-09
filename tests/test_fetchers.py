@@ -37,6 +37,14 @@ class GreenhouseTest(unittest.TestCase):
         self.assertRegex(de.salary.text(), r"^\$\d+k–\$\d+k/yr$")
         self.assertNotIn("content=true", http.fake.calls[0][1])
 
+    def test_pay_ranges_of_several_regions_become_one_span(self):
+        from jobnoti.ats.greenhouse import gh_salary
+        ranges = [{"min_cents": 11040000, "max_cents": 16560000, "currency_type": "USD", "title": "Colorado"},
+                  {"min_cents": 12700000, "max_cents": 19050000, "currency_type": "USD", "title": "California"}]
+        self.assertEqual(gh_salary(ranges).text(), "$110.4k–$190.5k/yr")
+        self.assertEqual(gh_salary([{"min_cents": 5000, "max_cents": 6000, "title": "Hourly"}]).text(), "$50–$60/hr")
+        self.assertIsNone(gh_salary([]))
+
     def test_unchanged_listing_uses_etag(self):
         f, http = fetchers(self.routes())
         gh = f["greenhouse"]
