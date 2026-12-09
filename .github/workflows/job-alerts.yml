@@ -72,16 +72,29 @@ jobs:
       - name: Validate config.yaml, profiles.yaml, companies.yaml
         run: python -m jobnoti validate
 
+      # Only a state branch that does not exist starts from scratch. Any other failure (network, GitHub
+      # outage) stops the run: going on would seed every board silently and the save step would then
+      # overwrite the real state with that blank one.
       - name: Restore state from the state branch
+        id: restore
         if: steps.secrets.outputs.ok == 'true' && (env.COMMAND == 'run' || env.COMMAND == 'dry-run')
         run: |
           mkdir -p state
-          if git fetch --depth=1 origin state 2>/dev/null; then
-            git show FETCH_HEAD:state.json > state/state.json
-            echo "Restored state ($(wc -c < state/state.json) bytes)"
-          else
-            echo "No state branch yet: this run seeds every board silently."
-          fi
+          for i in 1 2 3 4; do
+            rc=0; git ls-remote --exit-code --heads origin state > /dev/null || rc=$?
+            if [ "$rc" -eq 2 ]; then
+              echo "No state branch yet: this run seeds every board silently."; exit 0
+            fi
+            if [ "$rc" -eq 0 ] && git fetch --depth=1 origin state \
+               && git show FETCH_HEAD:state.json > state/state.json.tmp; then
+              mv state/state.json.tmp state/state.json
+              echo "Restored state ($(wc -c < state/state.json) bytes)"; exit 0
+            fi
+            rm -f state/state.json.tmp
+            echo "::warning::Could not read the state branch (attempt $i of 4)"; sleep $((i * 10))
+          done
+          echo "::error::The state branch exists but could not be read: stopping so the saved state is not overwritten."
+          exit 1
 
       - name: Run
         id: run
@@ -117,7 +130,7 @@ jobs:
       # The state is a cache, so the branch keeps a single orphan commit (no history growth).
       # Runs even when sending some alerts failed: the program has already saved what it sent.
       - name: Save state to the state branch
-        if: always() && env.COMMAND == 'run' && steps.secrets.outputs.ok == 'true' && hashFiles('state/state.json') != ''
+        if: always() && env.COMMAND == 'run' && steps.secrets.outputs.ok == 'true' && steps.restore.outcome == 'success' && hashFiles('state/state.json') != ''
         run: |
           blob=$(git hash-object -w state/state.json)
           tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
