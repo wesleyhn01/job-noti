@@ -77,5 +77,39 @@ class HealthTest(unittest.TestCase):
         self.assertFalse(health.maybe_send(self.state, boards, NOW + timedelta(days=9), {**CFG, "health_alert": False}, hook))
 
 
+    def test_quiet_boards_reported_once(self):
+        cfg = {**CFG, "health_empty_days": 7, "health_no_match_days": 30}
+        boards = [Board("Empty Co", "greenhouse", "empty"), Board("Bakery", "greenhouse", "bakery"),
+                  Board("Fresh", "greenhouse", "fresh"), Board("Busy", "greenhouse", "busy")]
+        self.state.record_ok("greenhouse/empty", 0, NOW - timedelta(days=8))
+        self.state.record_ok("greenhouse/empty", 0, NOW)
+        self.state.record_ok("greenhouse/bakery", 12, NOW)
+        self.state.record_matching("greenhouse/bakery", False, NOW - timedelta(days=31))
+        self.state.record_ok("greenhouse/fresh", 0, NOW - timedelta(days=2))  # empty, but not for long
+        self.state.record_ok("greenhouse/busy", 40, NOW)
+        self.state.record_matching("greenhouse/busy", True, NOW)
+        lines = health.problems(self.state, boards, NOW, cfg)
+        self.assertEqual(lines, [
+            "`greenhouse/bakery` (Bakery): read fine, no Software/Cybersecurity/IT/Data titles (keep watching it?) for 31 days",
+            "`greenhouse/empty` (Empty Co): read fine, no postings listed (wrong board id, or not hiring?) for 8 days"])
+        hook = Hook()
+        self.assertTrue(health.maybe_send(self.state, boards, NOW, cfg, hook, log=lambda m: None))
+        # Reported once: the next day's alert has nothing new, so nothing is sent
+        self.assertEqual(health.problems(self.state, boards, NOW + timedelta(days=1), cfg), [])
+        self.assertFalse(health.maybe_send(self.state, boards, NOW + timedelta(days=1), cfg, hook, log=lambda m: None))
+        # It lists postings again, then goes quiet again: reported again after the threshold
+        self.state.record_ok("greenhouse/empty", 5, NOW + timedelta(days=2))
+        self.state.record_ok("greenhouse/empty", 0, NOW + timedelta(days=3))
+        empty = boards[:1]
+        self.assertEqual(health.problems(self.state, empty, NOW + timedelta(days=9), cfg), [])
+        self.assertEqual(len(health.problems(self.state, empty, NOW + timedelta(days=10), cfg)), 1)
+
+    def test_failed_send_does_not_mark_quiet_boards_reported(self):
+        boards = [Board("Empty Co", "greenhouse", "empty")]
+        self.state.record_ok("greenhouse/empty", 0, NOW - timedelta(days=8))
+        self.assertFalse(health.maybe_send(self.state, boards, NOW, CFG, Hook(fail=True), log=lambda m: None))
+        self.assertEqual(len(health.problems(self.state, boards, NOW, CFG)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,11 @@ salary_colors:            # yearly USD pay (mid of the range) -> colour; no pay 
 health_alert: true
 health_board_days: 3
 health_alert_hours: 24
+# Quiet boards, reported once each (again only if they recover and go quiet again): read fine but
+# listing nothing for this many days (wrong board id, or not hiring)...
+health_empty_days: 7
+# ...or never a title of any category above for this many days (worth keeping on the list?)
+health_no_match_days: 30
 
 # --- Display ----------------------------------------------------------------------------------
 timezone: America/New_York

@@ -554,6 +554,11 @@ class Runner:
             st.record_ok(b.key, prev, self.now, status="suspect", note=f"empty listing (had {prev})")
             self.report.boards_suspect.append((b, f"empty listing, previously {prev}"))
             return []
+        # Any title of a category? A partial read (stopped early, or pages unchanged since last time) can
+        # show one but cannot prove there is none.
+        any_match = any(self.titles.categories_of(j.title) for j in jobs)
+        if any_match or (listed and listing.complete and not still):
+            st.record_matching(b.key, any_match, self.now)
         if not st.is_seeded(b.key) and not self.preview:
             st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete)
             st.board(b.key)["seeded_at"] = dates.iso(self.now)

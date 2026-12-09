@@ -412,6 +412,23 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self.fetcher.detail_calls, ["2", "2", "2"])
         self.assertEqual(self.state.pending, {})
 
+    def test_tracks_boards_that_list_nothing_or_nothing_matching(self):
+        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9, title="Pastry Chef")]}
+        self.run_once()
+        acme, capone = self.state.boards["fake/acme"], self.state.boards["fake/capone"]
+        self.assertEqual(acme["no_match_since"], dates.iso(NOW))
+        self.assertNotIn("no_match_since", capone)
+        later = NOW + timedelta(days=1)
+        self.fetcher.listings = {"capone": [], "acme": [job(9, title="Pastry Chef"), job(10)]}
+        self.run_once(now=later)
+        self.assertNotIn("no_match_since", acme)  # a matching title appeared
+        self.assertEqual(capone["empty_since"], dates.iso(later))  # had 1: an empty listing is not "suspect" below 3
+        # A partial listing without a match proves nothing; with one, it clears the flag
+        self.fetcher.listings = {"capone": [job(1)], "acme": Listing([job(11, title="Baker")], complete=False)}
+        self.run_once(now=later + timedelta(days=1))
+        self.assertNotIn("no_match_since", acme)
+        self.assertNotIn("empty_since", capone)
+
     def test_posting_closed_since_listed_is_dropped_not_sent(self):
         from jobnoti.http import PostingGone
         self.seed(capone=[job(1, needs_detail=True)])
