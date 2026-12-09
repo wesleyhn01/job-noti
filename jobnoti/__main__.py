@@ -348,10 +348,50 @@ def cmd_recap(args) -> int:
     return 1 if rec["failed"] else 0
 
 
+def cmd_discover(args) -> int:
+    from . import discover as dz
+    cfg = load_config(args.config, args.profiles)
+    _, rows = dz.load_rows(args.csv)
+    todo = dz.missing_rows(rows)
+    if args.only:
+        want = {w.strip().lower() for w in args.only.split(",")}
+        todo = [r for r in todo if r["Company"].strip().lower() in want]
+    todo = dz.shard(todo, args.shard)[: args.limit or None]
+    log(f"Discovering boards for {len(todo)} compan{'y' if len(todo) == 1 else 'ies'}")
+    http = make_http(cfg)
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
+    results = dz.Discoverer(http, cfg, log=log, crawl=not args.no_crawl, probe=not args.no_probe).run(
+        todo, workers=args.workers, deadline=deadline)
+    dz.save(results, args.out)
+    for line in dz.summarize(results):
+        log(line)
+    log(f"Wrote {args.out}")
+    return 0
+
+
+def cmd_discover_apply(args) -> int:
+    from . import discover as dz
+    results = []
+    for path in args.files:
+        with open(path, encoding="utf-8") as f:
+            results += json.load(f)
+    dz.apply(results, args.csv, log=log)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(generate(args.csv))
+    log(f"Regenerated {args.out}")
+    return 0
+
+
 def cmd_check(args) -> int:
     cfg, boards = _load(args)
     log(f"Checking {len(boards)} boards...")
-    rows = check_boards(cfg, boards, make_http(cfg), log=log)
+    rows = check_boards(cfg, boards, make_http(cfg), log=log, keep_titles=bool(args.titles))
+    if args.titles:
+        with open(args.titles, "w", encoding="utf-8") as f:
+            for r in rows:
+                for title, loc in r.pop("titles", []):
+                    f.write("\t".join((r["board"], (title or "").replace("\t", " ").replace("\n", " "),
+                                       (loc or "").replace("\t", " ").replace("\n", " "))) + "\n")
     report = format_report(rows)
     log(report)
     if args.report:
@@ -415,10 +455,28 @@ def main(argv=None) -> int:
     st.add_argument("--markdown", action="store_true", help="wrap in a code block (for the Actions summary)")
     st.set_defaults(func=cmd_stats)
 
+    d = sub.add_parser("discover", help="find job boards for companies of the CSV that have none (open network needed)")
+    d.add_argument("--csv", default="data/companies_master.csv")
+    d.add_argument("--out", default="discover.json")
+    d.add_argument("--shard", help="k/n: only every n-th company starting at k (parallel runs)")
+    d.add_argument("--only", help="comma-separated company names")
+    d.add_argument("--limit", type=int, default=0)
+    d.add_argument("--workers", type=int, default=12)
+    d.add_argument("--minutes", type=float, default=0, help="stop after this long (0 = no limit)")
+    d.add_argument("--no-crawl", action="store_true")
+    d.add_argument("--no-probe", action="store_true")
+    d.set_defaults(func=cmd_discover)
+    da = sub.add_parser("discover-apply", help="write verified boards from discover JSON files into the CSV and companies.yaml")
+    da.add_argument("files", nargs="+")
+    da.add_argument("--csv", default="data/companies_master.csv")
+    da.add_argument("--out", default="companies.yaml")
+    da.set_defaults(func=cmd_discover_apply)
+
     c = sub.add_parser("check", help="test every board and report dead or empty ones")
     c.add_argument("--only", help=only_help)
     c.add_argument("--report", help="also write the report to this file")
     c.add_argument("--json", help="also write per-board rows as JSON")
+    c.add_argument("--titles", help="also write every posting's board, title and location (TSV)")
     c.set_defaults(func=cmd_check)
 
     g = sub.add_parser("gen-companies", help="regenerate companies.yaml from the CSV")

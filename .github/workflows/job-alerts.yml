@@ -18,16 +18,21 @@ on:
       command:
         description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · notify-dry-run = print those messages, send nothing · recap = weekly recap now · stats = minutes and numbers · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
         type: choice
-        options: [run, notify-ratings, notify-dry-run, recap, stats, setup-sheet, preview, test-webhook, check, dry-run]
+        options: [run, notify-ratings, notify-dry-run, recap, stats, setup-sheet, preview, test-webhook, check, dry-run, discover]
         default: run
       all_boards:
         description: "Fetch every board now, ignoring the twice-daily schedule"
         type: boolean
         default: false
+      args:
+        description: "Extra arguments for check / discover (e.g. --only 'workday/*' or --shard 1/4)"
+        type: string
+        default: ""
 
 # One run at a time: a new run waits for the previous one instead of overlapping it.
 concurrency:
-  group: job-alerts
+  # check and discover only read: they run alongside the rest (and each other).
+  group: ${{ (github.event.inputs.command == 'check' || github.event.inputs.command == 'discover') && format('read-only-{0}', github.run_id) || 'job-alerts' }}
   cancel-in-progress: false
 
 permissions:
@@ -42,11 +47,12 @@ jobs:
     # RUNNER_LABEL = the label of your self-hosted runner (README, Running it for free, option 2). Its
     # home address is also one Workday's Cloudflare does not block.
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
-    timeout-minutes: 55
+    timeout-minutes: ${{ github.event.inputs.command == 'discover' && 80 || 55 }}
     env:
       COMMAND: ${{ github.event.inputs.command || (github.event.schedule == '47 19,20,2,3 * * *' && 'notify-ratings') || 'run' }}
       DIGEST_AFTER: ${{ github.event.schedule == '17 * * * *' && 'true' || 'false' }}
       ALL_BOARDS: ${{ github.event.inputs.all_boards == 'true' && '--all-boards' || '' }}
+      EXTRA_ARGS: ${{ github.event.inputs.args || '' }}
     steps:
       - name: Note the start time and runner (for the Stats tab)
         run: |
@@ -161,16 +167,24 @@ jobs:
             recap)        python -m jobnoti recap ;;
             stats)        python -m jobnoti stats --markdown >> "$GITHUB_STEP_SUMMARY"; python -m jobnoti stats ;;
             setup-sheet)  python -m jobnoti setup-sheet ;;
-            check)   python -m jobnoti check --report check-report.txt --json check-report.json
+            check)   eval "set -- $EXTRA_ARGS"
+                     python -m jobnoti check --report check-report.txt --json check-report.json --titles check-titles.tsv "$@"
                      { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
+            discover) eval "set -- $EXTRA_ARGS"
+                     python -m jobnoti discover --out discover.json --minutes 70 "$@" | tee discover.log
+                     { echo '```'; tail -6 discover.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac
 
-      - name: Upload check report
-        if: always() && env.COMMAND == 'check'
+      - name: Upload check / discover report
+        if: always() && (env.COMMAND == 'check' || env.COMMAND == 'discover')
         uses: actions/upload-artifact@v4
         with:
-          name: check-report
-          path: check-report.*
+          name: ${{ env.COMMAND }}-report-${{ github.run_id }}
+          path: |
+            check-report.*
+            check-titles.tsv
+            discover.json
+            discover.log
           if-no-files-found: ignore
 
       # The state is a cache, so the branch keeps a single orphan commit (no history growth).
