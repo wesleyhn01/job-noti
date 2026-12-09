@@ -91,6 +91,37 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(n.sent, [])
         self.assertEqual(r.report.boards_seeded, 2)
         self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2"})
+        # Even postings from the last hour: a fresh setup has no previous read to catch up on
+        self.state = State()
+        self.fetcher.listings = {"capone": [job(1, posted="2026-11-30T19:30:00Z")], "acme": [job(3)]}
+        r, sent, n = self.run_once()
+        self.assertEqual(n.sent, [])
+
+    def test_board_added_later_announces_postings_since_the_previous_read(self):
+        self.seed()  # an established setup
+        self.boards.append(Board("NewCo", "fake", "newco", "Technology"))
+        self.fetcher.listings["newco"] = [
+            job(20, "Data Engineer", posted="2026-11-30T19:00:00Z"),      # 1 hour ago: sent
+            job(21, "Cloud Engineer", posted="2026-11-30T15:00:00Z"),     # 5 hours ago, before the previous read
+            job(22, "Security Engineer", posted="2026-11-30"),            # a bare date cannot tell: silent
+            job(23, "Account Executive", posted="2026-11-30T19:30:00Z"),  # new, but no profile wants it
+        ]
+        r, sent, n = self.run_once()
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
+        self.assertEqual(r.report.boards_seeded, 1)
+        self.assertEqual(set(self.state.seen["fake/newco"]), {"20", "21", "22", "23"})
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))
+        self.assertEqual(n.sent, [])  # not again
+
+    def test_board_added_later_on_a_schedule(self):
+        self.seed()
+        self.cfg["schedules"] = {"twice": {"times": ["13:00", "20:00"], "platforms": ["*"]}}
+        self.boards.append(Board("NewCo", "fake", "newco", "Technology"))
+        # NOW = 3 PM ET; the read before the 1 PM slot was 8 PM ET yesterday (01:00Z)
+        self.fetcher.listings["newco"] = [job(30, "Data Engineer", posted="2026-11-30T15:00:00Z"),
+                                          job(31, "Cloud Engineer", posted="2026-11-30T00:30:00Z")]
+        r, sent, n = self.run_once()
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
 
     def test_new_matching_posting_is_sent_once(self):
         self.seed()

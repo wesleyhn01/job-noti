@@ -60,6 +60,17 @@ class Scheduler:
         quick = self.quick.get(name, set())
         return name != EVERY_RUN and (board.ats in quick or "*" in quick)
 
+    EVERY_RUN_HOURS = 2  # the workflow runs hourly; one hour of slack for GitHub's delays
+
+    def previous_read(self, board, now: datetime) -> datetime:
+        """When a board on this schedule was last read before the read now due: the scheduled time
+        before the latest one (a board read on every run: a couple of hours ago)."""
+        name = self.schedule_of(board)
+        if name == EVERY_RUN:
+            return now - timedelta(hours=self.EVERY_RUN_HOURS)
+        times = self.schedules[name]
+        return last_slot(last_slot(now, times, self.tz) - timedelta(seconds=1), times, self.tz)
+
     def is_due(self, board, last_checked: str | None, now: datetime) -> bool:
         name = self.schedule_of(board)
         if name == EVERY_RUN or not last_checked:

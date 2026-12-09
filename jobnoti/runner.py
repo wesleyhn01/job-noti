@@ -17,6 +17,7 @@ being read. Boards on a twice-daily schedule can get a quick first-page check on
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 import threading
 import time
 from collections import Counter, defaultdict
@@ -265,6 +266,9 @@ class Runner:
             self.http.deadline = time.monotonic() + budget * 60
         if not self.preview:
             self._migrate_ids()
+        # A board added to a running setup has its first read announce what it would have, had it been on
+        # the list (see _apply_listing). The very first run of a fresh state seeds everything silently.
+        self._established = any(self.state.is_seeded(b) for b in self.state.boards)
         todo, quick = self._plan(ignore_schedule)
         self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule"
                  + (f", {len(quick)} of them get a quick first-page check" if quick else "")
@@ -564,7 +568,7 @@ class Runner:
             st.board(b.key)["seeded_at"] = dates.iso(self.now)
             st.record_ok(b.key, listed, self.now)
             self.report.boards_seeded += 1
-            return []
+            return self._screen_all(b, self._posted_since_previous_read(b, jobs)) if self._established else []
         seen = st.seen_ids(b.key)
         new = [j for j in jobs if j.id not in seen]
         shrunk = prev >= 20 and listed < 0.3 * prev and listing.complete
@@ -578,6 +582,22 @@ class Runner:
         self.report.new_postings += len(new)
 
         return self._screen_all(b, new)
+
+    def _posted_since_previous_read(self, b: Board, jobs: list[Job]) -> list[Job]:
+        """On a new board's first read, the postings it would have announced had it been watched already:
+        those with an exact posting time after the previous scheduled read. A bare date ("Posted 3 Days
+        Ago", "2026-11-28") cannot tell, so those stay seeded silently."""
+        since = self.scheduler.previous_read(b, self.now)
+        out = []
+        for j in jobs:
+            if not j.posted_at or dates.DATE_ONLY.match(j.posted_at):
+                continue
+            t = dates.to_datetime(j.posted_at)
+            if t and since < t <= self.now + timedelta(minutes=5):
+                out.append(j)
+        if out:
+            self.log(f"  {b.key}: new board, {len(out)} posting(s) since the previous scheduled read")
+        return out
 
     def _note_blocked(self, b: Board) -> None:
         """After blocked_platform_limit boards of one platform in a row answer with a bot challenge, the
