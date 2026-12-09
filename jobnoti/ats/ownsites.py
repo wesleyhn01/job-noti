@@ -82,46 +82,6 @@ class Amazon(Fetcher):
         return Listing(list(jobs.values()), complete=complete)
 
 
-class Uber(Fetcher):
-    """uber.com/careers. Board = "uber" (US) or a country code ("CAN").
-    POST /api/loadSearchJobsResults (needs any x-csrf-token header), descriptions included."""
-
-    name = "uber"
-    PAGE = 50
-    MAX_PAGES = 60
-
-    def list_jobs(self, board, cutoff_days=None, known=None):
-        country = "USA" if board in ("", "uber") else board
-        jobs: dict[str, Job] = {}
-        for page in range(self.MAX_PAGES):
-            resp = self.http.post(
-                "https://www.uber.com/api/loadSearchJobsResults?localeCode=en",
-                headers={"x-csrf-token": "x", "Content-Type": "application/json", "Accept": "application/json"},
-                data=json.dumps({"params": {"location": [{"country": country}]}, "page": page, "limit": self.PAGE}),
-            )
-            data = json_of(resp)
-            body = (data or {}).get("data") if isinstance(data, dict) else None
-            if not isinstance(body, dict) or not isinstance(body.get("results"), list):
-                raise FetchError(f"uber: unexpected answer ({str(data)[:80]})")
-            for r in body["results"]:
-                jid = str(r.get("id") or "")
-                if not jid:
-                    continue
-                locs = r.get("allLocations") or [r.get("location") or {}]
-                where = "; ".join(", ".join(x for x in (l.get("city"), l.get("region"), l.get("countryName")) if x)
-                                  for l in locs if isinstance(l, dict))
-                jobs.setdefault(jid, Job(
-                    id=jid, title=(r.get("title") or "").strip(), url=f"https://www.uber.com/global/en/careers/list/{jid}/",
-                    location=where, posted_at=dates.normalize(r.get("creationDate") or r.get("updatedDate")),
-                    description_html=(r.get("description") or "").replace("\n", "<br>") or None,
-                ))
-            total = body.get("totalResults")
-            total = int(total.get("low") if isinstance(total, dict) else total or 0)
-            if not body["results"] or (page + 1) * self.PAGE >= total:
-                break
-        return Listing(list(jobs.values()))
-
-
 class Apple(Fetcher):
     """jobs.apple.com. Board = "apple" (US) or a postLocation id ("postLocation-CANC").
     GET /api/v1/CSRFToken (token in the x-apple-csrf-token header), then POST /api/v1/search, newest
@@ -158,6 +118,8 @@ class Apple(Fetcher):
                     continue
                 slug = r.get("transformedPostingTitle") or ""
                 where = "; ".join(l.get("name") or "" for l in r.get("locations") or [] if isinstance(l, dict))
+                if loc == "postLocation-USA" and where:
+                    where = "; ".join(f"{w}, USA" for w in where.split("; "))  # names are bare ("Cupertino", store names)
                 job = Job(
                     id=pid, title=(r.get("postingTitle") or "").strip(),
                     url=f"https://jobs.apple.com/en-us/details/{pid}/{slug}",
@@ -309,8 +271,11 @@ class Radancy(Fetcher):
                 found += 1
                 h = re.search(r"<h[23][^>]*>(.*?)</h[23]>", inner, re.S)
                 title = htmlmod.unescape(re.sub(r"<[^>]+>|\s+", " ", h.group(1) if h else inner)).strip()
+                where = self._text(inner, "job-location")
+                if where and title.endswith(where):  # some sites put the location inside the <h2>
+                    title = title[: -len(where)].strip(" -–|")
                 posted = self._text(inner, "job-date-posted")
-                jobs.setdefault(jid, Job(id=jid, title=title, url=base + href, location=self._text(inner, "job-location"),
+                jobs.setdefault(jid, Job(id=jid, title=title, url=base + href, location=where,
                                          posted_at=dates.normalize(posted) if posted else None, needs_detail=True))
             if not found:
                 break

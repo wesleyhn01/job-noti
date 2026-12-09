@@ -3,7 +3,7 @@
 # "companies.yaml entry" is filled and Status is "Live (jobs on Nov 29)" or "Confirmed").
 #
 # Each entry: company (shown in alerts) and board (ats/board-id). Add `enabled: false` to pause one.
-# 920 boards.
+# 931 boards.
 
 Technology:
   Big Tech & Internet:
@@ -11,6 +11,12 @@ Technology:
       board: workday/adobe.wd5.myworkdayjobs.com
     - company: Airbnb
       board: greenhouse/airbnb
+    - company: Alphabet (Google)
+      board: google/google
+    - company: Amazon
+      board: amazon/amazon
+    - company: Apple Inc.
+      board: apple/apple
     - company: Bloomberg
       board: workday/bloomberg.wd1.myworkdayjobs.com
     - company: Booking Holdings
@@ -31,10 +37,14 @@ Technology:
       board: workday/intel.wd1.myworkdayjobs.com
     - company: Lyft
       board: greenhouse/lyft
+    - company: Microsoft
+      board: eightfold/apply.careers.microsoft.com
     - company: Netflix
       board: eightfold/netflix
     - company: Nvidia
       board: workday/nvidia.wd5.myworkdayjobs.com
+    - company: Oracle Corporation
+      board: oraclecloud/eeho.fa.us2.oraclecloud.com
     - company: Pinterest
       board: greenhouse/pinterest
     - company: Reddit
@@ -981,6 +991,8 @@ Consulting & IT Services:
       board: workday/bdo.wd3.myworkdayjobs.com
     - company: Crowe
       board: workday/crowe.wd12.myworkdayjobs.com
+    - company: Deloitte
+      board: eightfold/deloitte
     - company: Forvis Mazars
       board: recruitee/forvismazars
     - company: Plante Moran
@@ -1251,6 +1263,8 @@ Government & Public Sector:
 
 Healthcare:
   Health Insurers:
+    - company: Aetna (CVS)
+      board: phenom/jobs.cvshealth.com
     - company: BCBS of North Carolina
       board: workday/bcbsnc.wd5.myworkdayjobs.com
     - company: BCBS of Tennessee
@@ -1267,12 +1281,16 @@ Healthcare:
       board: workday/highmarkhealth.wd1.myworkdayjobs.com
     - company: Humana
       board: workday/humana.wd5.myworkdayjobs.com
+    - company: Kaiser Permanente
+      board: radancy/www.kaiserpermanentejobs.org
     - company: Oscar Health
       board: greenhouse/oscar
     - company: Point32Health
       board: workday/point32health.wd5.myworkdayjobs.com
     - company: Premera
       board: workday/premera.wd5.myworkdayjobs.com
+    - company: UnitedHealth Group
+      board: radancy/careers.unitedhealthgroup.com
   Health Tech:
     - company: athenahealth
       board: workday/athenahealth.wd1.myworkdayjobs.com
@@ -1425,6 +1443,8 @@ Healthcare:
       board: workday/labcorp.wd1.myworkdayjobs.com
     - company: Mass General Brigham
       board: workday/massgeneralbrigham.wd1.myworkdayjobs.com
+    - company: Mayo Clinic
+      board: radancy/jobs.mayoclinic.org
     - company: McKesson
       board: workday/mckesson.wd3.myworkdayjobs.com
     - company: Mount Sinai
@@ -1543,6 +1563,8 @@ Transportation & Logistics:
       board: workday/saia.wd1.myworkdayjobs.com
     - company: Schneider National
       board: taleo/schneider
+    - company: United Parcel Service
+      board: phenom/www.jobs-ups.com
     - company: Werner
       board: workday/werner.wd501.myworkdayjobs.com
     - company: XPO

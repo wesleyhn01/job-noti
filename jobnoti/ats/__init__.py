@@ -7,7 +7,7 @@ from .icims import Icims
 from .jibe import Jibe
 from .lever import Lever
 from .oraclecloud import OracleCloud
-from .ownsites import Amazon, Apple, Google, Radancy, Uber, USAJobs
+from .ownsites import Amazon, Apple, Google, Radancy, USAJobs
 from .phenom import Phenom
 from .small import BambooHR, Breezy, Cornerstone, Recruitee
 from .smartrecruiters import SmartRecruiters
@@ -21,7 +21,7 @@ FETCHERS = {
     for cls in (
         Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Workday, Phenom, Jibe, Eightfold, Icims,
         SuccessFactors, Taleo, Dayforce, Comeet, OracleCloud, BambooHR, Recruitee, Breezy, Cornerstone,
-        Amazon, Apple, Google, Uber, Radancy, USAJobs,
+        Amazon, Apple, Google, Radancy, USAJobs,
     )
 }
 
