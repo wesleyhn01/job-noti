@@ -412,6 +412,7 @@ and never marks a board; if Workday blocks one, the rest are skipped for that ru
 | apple | 1 | `jobs.apple.com/api/v1/search` (CSRF token first), newest first | `/api/v1/jobDetails/{id}` |
 | google | 1 | careers results page data (`ds:1`), `sort_by=date` | job page |
 | radancy (TalentBrew) | own hosts | `https://{host}/search-jobs/results`, 100 per page | job page JSON-LD |
+| avature | own hosts | `https://{host}/{portal}/SearchJobs`, 50 per page (portal found from the site's links) | job page |
 | usajobs | 9 agencies | `data.usajobs.gov/api/search` (needs a free key: `USAJOBS_API_KEY` + `USAJOBS_EMAIL` secrets; without one these boards read as empty) | not needed |
 
 Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) and
