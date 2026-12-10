@@ -111,6 +111,30 @@ class NotifyTest(unittest.TestCase):
             DiscordWebhook(URL, session=s, sleep=lambda x: None).send(note())
         self.assertFalse(cm.exception.permanent)
 
+    def test_no_immediate_resend_when_the_message_may_be_posted(self):
+        """502/503 and a connection that never opened are retried at once; a 500/504 or an answer lost
+        after sending is left to a later run (a webhook cannot check what was posted)."""
+        ok = make_response(URL, 200, {"id": "1"})
+        for first, resent in ((make_response(URL, 503, "down"), True),
+                              (make_response(URL, 502, "bad gateway"), True),
+                              (requests.ConnectTimeout("connect timeout"), True),
+                              (requests.ConnectionError("NewConnectionError: Failed to resolve"), True),
+                              (make_response(URL, 500, "oops"), False),
+                              (make_response(URL, 504, "timeout"), False),
+                              (requests.ReadTimeout("read timed out"), False),
+                              (requests.ConnectionError("Connection aborted: RemoteDisconnected"), False)):
+            s = FakeSession([first, ok])
+            hook = DiscordWebhook(URL, session=s, sleep=lambda x: None, buttons=False)
+            if resent:
+                hook.send(note())
+                self.assertEqual(len(s.posts), 2, repr(first))
+            else:
+                with self.assertRaises(NotifyError) as cm:
+                    hook.send(note())
+                self.assertEqual(len(s.posts), 1, repr(first))
+                self.assertFalse(cm.exception.permanent)
+                self.assertIn("may have been posted", str(cm.exception))
+
     def test_notification_roundtrips_through_json(self):
         import json
         n = note()

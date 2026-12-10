@@ -36,6 +36,15 @@ class NotifyError(Exception):
         self.code = code  # Discord's JSON error code, e.g. 10003 Unknown Channel (a deleted thread)
 
 
+def _never_sent(e: requests.RequestException) -> bool:
+    """True when the request certainly did not reach Discord (no connection was opened)."""
+    if isinstance(e, (requests.ConnectTimeout, requests.exceptions.ProxyError, requests.exceptions.SSLError)):
+        return True
+    text = repr(e)
+    return isinstance(e, requests.ConnectionError) and any(
+        k in text for k in ("NewConnectionError", "NameResolutionError", "Failed to resolve", "Connection refused"))
+
+
 UNKNOWN_CHANNEL = 10003
 FORUM_NEEDS_THREAD = 220001
 
@@ -288,6 +297,12 @@ class DiscordWebhook:
                 resp = self.session.post(self._url, params=params, json=body, timeout=30)
             except requests.RequestException as e:
                 # str(e) can contain the URL: report only the exception type.
+                if not _never_sent(e):
+                    # The request reached Discord and the answer was lost: the message may be posted, and
+                    # a webhook cannot look that up. Sending it again here could post it twice; the caller
+                    # retries it on a later run instead (at most one repeat).
+                    raise NotifyError(f"Discord request failed after sending ({type(e).__name__}); "
+                                      "it may have been posted") from None
                 if attempt + 1 >= self.max_tries:
                     raise NotifyError(f"Discord request failed ({type(e).__name__})") from None
                 self.sleep(2 ** attempt)
@@ -296,9 +311,13 @@ class DiscordWebhook:
             if resp.status_code == 429:
                 self.sleep(self._retry_after(resp))
                 continue
-            if resp.status_code >= 500:
+            if resp.status_code in (502, 503):
+                # Discord's edge could not reach its API: nothing was posted, so retry now.
                 self.sleep(2 ** attempt)
                 continue
+            if resp.status_code >= 500:
+                # 500/504: the message may have been posted before the error (see above).
+                raise NotifyError(f"Discord answered HTTP {resp.status_code}; the message may have been posted")
             if resp.status_code >= 400:
                 # 401/403/404 mean the webhook itself is broken, not this message: retry those later.
                 permanent = resp.status_code not in (401, 403, 404)
