@@ -80,6 +80,16 @@ class GreenhouseTest(unittest.TestCase):
                     fx.detail(board, job("CLOSED"))
             fx.detail("other-board", job("GONE2"))  # proof is per board
 
+    def test_cornerstone_gone_only_without_a_public_site(self):
+        from jobnoti.http import BoardGone, FetchError
+        for spec, err in (((302, "", {"Location": "https://acme.csod.com/login"}), BoardGone),
+                          ((404, ""), BoardGone),
+                          ((200, "<h1>Down for maintenance</h1>"), FetchError)):
+            f, _ = fetchers([("GET", r"acme\.csod\.com/ats/careersite/search\.aspx", spec)])
+            with self.assertRaises(err, msg=str(spec)) as cm:
+                f["cornerstone"].list_jobs("acme")
+            self.assertEqual(type(cm.exception) is BoardGone, err is BoardGone, str(spec))
+
     def test_pay_ranges_of_several_regions_become_one_span(self):
         from jobnoti.ats.greenhouse import gh_salary
         ranges = [{"min_cents": 11040000, "max_cents": 16560000, "currency_type": "USD", "title": "Colorado"},
