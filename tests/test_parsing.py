@@ -107,6 +107,13 @@ class SalaryTest(unittest.TestCase):
             "Base salary $90,000 - $110,000. Up to $20,000 relocation stipend.": "$90k–$110k/yr",
             "Team of 50 - 100 engineers; pay is great": None,
             "Pay: 3-5 days onsite": None,
+            "$4,000 a month stipend": None,
+            # Monthly pay (interns) and currency codes in front of or after a dollar sign
+            "Pay: $8,250 - $11,000 monthly": "$8,250–$11k/mo",
+            "Rate: $9,000 a month": "$9,000/mo",
+            "The salary range is CAD $120,000 - CAD $150,000": "CA$120k–CA$150k/yr",
+            "Base pay $100,000 - $120,000 CAD": "CA$100k–CA$120k/yr",
+            "Salary: AUD $150,000 - $180,000": "A$150k–A$180k/yr",
         }
         for text, want in cases.items():
             got = salary_from_text(text)
