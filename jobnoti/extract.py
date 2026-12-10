@@ -83,12 +83,12 @@ def make_salary(lo, hi, currency: str | None = "USD", unit: str | None = None) -
 
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"
-_CUR_PRE = r"(?P<@cur>USD\s?\$|US\s?\$|CA\$|C\$|A\$|\$|€|£|USD\s?|CAD\s?|EUR\s?|GBP\s?)"
+_CUR_PRE = r"(?P<@cur>USD\s?\$|US\s?\$|CAD\s?\$|AUD\s?\$|AU\$|NZ\$|CA\$|C\$|A\$|\$|€|£|USD\s?|CAD\s?|AUD\s?|EUR\s?|GBP\s?)"
 _AMT = _CUR_PRE + r"?\s?(?P<@num>" + _NUM + r")\s?(?P<@k>[kK](?![a-z]))?"
 _SEP = r"\s?(?:-|–|—|to|and)\s?"
 _UNIT = (
-    r"(?:\s?(?P<tcur>USD|CAD|EUR|GBP)\b)?\s?(?P<unit>/\s?(?:hr|hour|yr|year|annum|month|mo)\b|per\s(?:hour|year|annum|month)\b"
-    r"|an\shour\b|a\syear\b|hourly\b|annually\b|annual\b)?"
+    r"(?:\s?(?P<tcur>USD|CAD|AUD|EUR|GBP)\b)?\s?(?P<unit>/\s?(?:hr|hour|yr|year|annum|month|mo)\b|per\s(?:hour|year|annum|month)\b"
+    r"|an\shour\b|a\syear\b|a\smonth\b|hourly\b|monthly\b|annually\b|annual\b)?"
 )
 _RANGE_RE = re.compile(_AMT.replace("@", "a") + _SEP + _AMT.replace("@", "b") + _UNIT, re.I)
 _SINGLE_RE = re.compile(_CUR_PRE.replace("@", "a") + r"\s?(?P<anum>" + _NUM + r")\s?(?P<ak>[kK](?![a-z]))?" + _UNIT, re.I)
@@ -96,7 +96,7 @@ PAY_CONTEXT = re.compile(r"salary|pay|compensation|wage|rate|range|base|earn|ote
 # Words that name the figure right after them as pay: lets a range without a currency sign
 # ("Salary: 145k-175k") or a lone figure without a unit ("Annual Salary: $140,000.00") count.
 PAY_LABEL = re.compile(r"\b(salary|pay|compensation|wage|base|hiring range|pay range|salary range)\b[^.$\d]{0,30}$", re.I)
-NOT_PAY = re.compile(r"million|billion|\bm\b|\bbn\b|revenue|funding|raised|valuation|assets|budget|AUM|sales of|bonus", re.I)
+NOT_PAY = re.compile(r"million|billion|\bm\b|\bbn\b|revenue|funding|raised|valuation|assets|budget|AUM|sales of|bonus|stipend|allowance", re.I)
 # A figure introduced as something other than base pay ("sign-on bonus of $10,000 annually").
 NOT_PAY_BEFORE = re.compile(r"(bonus|sign[- ]?on|signing|relocation|stipend|allowance|reimburse\w*|tuition|401\(?k\)?)\W[^$\d]{0,25}$", re.I)
 
@@ -112,10 +112,12 @@ def _cur_code(raw: str | None, default: str = "USD") -> str:
     r = re.sub(r"\s+", "", raw).upper()
     if r in ("$", "US$", "USD", "USD$"):
         return "USD"
-    if r in ("CA$", "C$", "CAD"):
+    if r in ("CA$", "C$", "CAD", "CAD$"):
         return "CAD"
-    if r == "A$":
+    if r in ("A$", "AU$", "AUD", "AUD$"):
         return "AUD"
+    if r == "NZ$":
+        return "NZD"
     return SYMBOL_CURRENCY.get(r, r if r.isalpha() else default)
 
 
@@ -143,6 +145,8 @@ def salary_from_text(text: str) -> Salary | None:
     for line in text.splitlines():
         for m in _RANGE_RE.finditer(line):
             cur = m.group("acur") or m.group("bcur") or m.group("tcur")
+            if m.group("tcur") and cur.strip() == "$":
+                cur = m.group("tcur")  # "$100,000 - $120,000 CAD": the code after the range names the dollar
             labelled = bool(PAY_LABEL.search(line[max(0, m.start() - 60) : m.start()]))
             if not cur and not labelled:
                 continue
@@ -167,7 +171,8 @@ def salary_from_text(text: str) -> Salary | None:
                         continue
                 if _not_pay(line, m) or not _plausible(v, v, unit):
                     continue
-                candidates.append((1, make_salary(v, v, _cur_code(m.group("acur") or m.group("tcur")), unit)))
+                cur = m.group("acur") if not m.group("tcur") or (m.group("acur") or "").strip() != "$" else m.group("tcur")
+                candidates.append((1, make_salary(v, v, _cur_code(cur or m.group("tcur")), unit)))
     if not candidates:
         return None
     return salary_span([s for score, s in candidates if score == max(c[0] for c in candidates)])

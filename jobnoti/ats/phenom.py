@@ -84,7 +84,9 @@ class Phenom(Fetcher):
         if resp.status_code in (404, 410) and job.extra.get("seq"):
             resp = self.http.get(f"https://{board.lower()}/us/en/job/{quote(job.extra['seq'])}", headers={"Accept": "text/html"})
         if resp.status_code >= 400:
+            self.check_gone(board, resp.status_code)
             return job
+        self.detail_answered(board)
         ld = find_job_posting(resp.text)
         if ld:
             # The listing's postedDate is kept: on Phenom pages JSON-LD datePosted can be the render date.

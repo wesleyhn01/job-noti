@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .extract import Salary
-from .http import BoardGone, json_of
+from .http import BoardGone, PostingGone, json_of
 
 
 @dataclass
@@ -73,6 +73,7 @@ class Fetcher:
         self.cache: dict = {}
         self.conditional = False  # send If-None-Match with stored ETags (set by the runner)
         self._pending: dict = {}  # board -> ETag seen this run, kept once the listing proves complete
+        self._detail_ok: set = set()  # boards whose posting pages (URLs this fetcher builds) answered this run
 
     def list_jobs(self, board: str, cutoff_days: int | None = None, known: set | None = None) -> Listing:  # pragma: no cover
         """All current postings of a board. `known`: ids already seen on this board (None on a first
@@ -86,6 +87,18 @@ class Fetcher:
     def detail(self, board: str, job: Job) -> Job:
         """Fill description/posted_at/salary for one job. Default: nothing to add."""
         return job
+
+    # -- closed postings ----------------------------------------------------------------------------
+    def detail_answered(self, board: str) -> None:
+        """A posting page of this board answered: the way this fetcher builds those URLs works there."""
+        self._detail_ok.add(board)
+
+    def check_gone(self, board: str, status: int, what: str = "") -> None:
+        """For fetchers that build a posting's URL themselves: a 404/410 means the posting was closed
+        only once another posting of the same board answered at a URL built the same way this run.
+        Before that it could be a wrong URL pattern, so the posting is kept (sent without details)."""
+        if status in (404, 410) and board in self._detail_ok:
+            raise PostingGone(f"{self.name}: posting HTTP {status}{' ' + what if what else ''}")
 
     # -- conditional GET ----------------------------------------------------------------------------
     def get_json_cached(self, url: str, board: str, part: str = ""):

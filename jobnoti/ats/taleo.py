@@ -18,6 +18,8 @@ from .. import dates
 from ..http import BoardGone, FetchError, json_of
 from ..models import Fetcher, Job, Listing
 
+CLOSED_PAGE = re.compile(r"no longer (available|accepting applications|posted|open)|has been (closed|filled|removed)", re.I)
+
 MAX_PAGES = 200
 
 
@@ -80,10 +82,15 @@ class Taleo(Fetcher):
     def detail(self, board, job):
         resp = self.http.get(job.url, headers={"Accept": "text/html"})
         if resp.status_code >= 400:
+            self.check_gone(board, resp.status_code)
             return job
         m = re.search(r'id="initialHistory"\s+value="([^"]*)"', resp.text)
         if not m:
+            # Taleo answers a closed posting with HTTP 200 and a "no longer available" page.
+            if CLOSED_PAGE.search(resp.text):
+                self.check_gone(board, 410, "(no longer available)")
             return job
+        self.detail_answered(board)
         parts = [p.replace("\\", "") for p in _lenient_unquote(html.unescape(m.group(1))).split("!|!")]
         rich = []
         for p in parts:

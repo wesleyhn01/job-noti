@@ -110,7 +110,7 @@ categories:
     - '\b(embedded|firmware)\b'
     - '\b(device|kernel) drivers?\b|\bdriver (software|development)\b'
     - '\b(qa|quality assurance|test automation|automation test(ing)?|sdet|software (test|quality|qa)|software development engineer in test)\b'
-    - '(?<!business )(?<!estate )(?<!land )(?<!property )(?<!product )(?<!bi )\bdevelopers?\b(?!\s*(foundations|experience|relations|advocate|advocacy|marketing|outreach|gtm|programs?|ecosystem|community|success|evangelist|connections))'
+    - '(?<!business )(?<!estate )(?<!land )(?<!property )(?<!product )(?<!bi )\bdevelopers?\b(?!\s*(foundations|experience|relations|advocate|advocacy|marketing|outreach|gtm|programs?|ecosystem|community|success|evangelist|connections)|\s*[,(:–-]?\s*(real estate|land|property|residential|multifamily)\b)'
     - '\b(java|python|\.net|c\+\+|c#|golang|go|ruby|rust|scala|kotlin|react|angular|node(\.js)?|salesforce|servicenow|pega|sap)\s+(engineer|developer|programmer)\b'
     - '\b(programmer|coder)\b'
     - '\b(infrastructure|database|production|platform|service|systems|inference|ml|ai|cloud|compute) reliability\b'

@@ -188,7 +188,9 @@ class Eightfold(Fetcher):
         path = f"/api/pcsx/jobs/{quote(job.id)}" if job.extra.get("pcsx") else f"/api/apply/v2/jobs/{quote(job.id)}"
         resp = self.http.get(f"{base}{path}?{q}")
         if resp.status_code >= 400:
+            self.check_gone(board, resp.status_code)
             return job
+        self.detail_answered(board)
         d = json_of(resp)
         p = d.get("data", d) if isinstance(d, dict) else {}
         job.description_html = p.get("job_description") or p.get("description") or job.description_html

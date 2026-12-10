@@ -112,7 +112,12 @@ class Cornerstone(Fetcher):
         disc = self.http.get(f"{host}/ats/careersite/search.aspx", allow_redirects=False)
         m = re.search(r"/careersite/(\d+)/home", disc.headers.get("location", ""))
         if not m:
-            raise BoardGone("cornerstone: no public career site (SSO-gated or inactive)")
+            # A redirect elsewhere (a login page) or a 404 means there is no public site; any other answer
+            # (a maintenance page with HTTP 200, a 5xx) is temporary: the board is kept and retried.
+            st = disc.status_code
+            if st in (404, 410) or 300 <= st < 400:
+                raise BoardGone(f"cornerstone: no public career site (HTTP {st}: SSO-gated or inactive)")
+            raise FetchError(f"cornerstone: career site answered HTTP {st} without its redirect (maintenance?)")
         site_id = m.group(1)
         shell = self.http.get(f"{host}/ux/ats/careersite/{site_id}/home", headers={"Accept": "text/html"})
         cm = re.search(r"csod\.context=(\{.*?\})\s*;?\s*</script>", shell.text, re.S)

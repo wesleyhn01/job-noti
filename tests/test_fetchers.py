@@ -51,6 +51,45 @@ class GreenhouseTest(unittest.TestCase):
         with self.assertRaises(PostingGone):
             f["smartrecruiters"].detail("acme", Job(id="9", title="SWE", url="u"))
 
+    def test_built_urls_count_as_closed_only_once_the_pattern_worked(self):
+        """Phenom, Eightfold and Taleo build posting URLs themselves: a 404 drops the posting only after
+        another posting of the board answered at a URL built the same way (else: a wrong pattern)."""
+        from jobnoti.http import PostingGone
+        from jobnoti.models import Job
+        cases = [
+            ("phenom", "careers.chewy.com",
+             [("GET", r"/job/OK1$", fixture("phenom_chewy_job.html")), ("GET", r"/job/", (404, ""))],
+             lambda i: Job(id=i, title="SWE", url=f"https://careers.chewy.com/us/en/job/{i}")),
+            ("eightfold", "netflix",
+             [("GET", r"/jobs/OK1\?", {"job_description": "<p>x</p>"}), ("GET", r"/api/apply/v2/jobs/", (404, {}))],
+             lambda i: Job(id=i, title="SWE", url="u")),
+            ("taleo", "acme.taleo.net",
+             [("GET", r"job=OK1", '<input id="initialHistory" value="a!|!!*!Build things"/>'),
+              ("GET", r"job=CLOSED", "<p>This job is no longer available.</p>"), ("GET", r"job=", (404, ""))],
+             lambda i: Job(id=i, title="SWE", url=f"https://acme.taleo.net/careersection/ex/jobdetail.ftl?job={i}")),
+        ]
+        for ats, board, routes, job in cases:
+            f, _ = fetchers(routes, eightfold_domains={"netflix": "netflix.com", "other-board": "other.com"})
+            fx = f[ats]
+            fx.detail(board, job("GONE0"))  # nothing has answered yet: kept
+            fx.detail(board, job("OK1"))
+            with self.assertRaises(PostingGone, msg=ats):
+                fx.detail(board, job("GONE1"))
+            if ats == "taleo":
+                with self.assertRaises(PostingGone):
+                    fx.detail(board, job("CLOSED"))
+            fx.detail("other-board", job("GONE2"))  # proof is per board
+
+    def test_cornerstone_gone_only_without_a_public_site(self):
+        from jobnoti.http import BoardGone, FetchError
+        for spec, err in (((302, "", {"Location": "https://acme.csod.com/login"}), BoardGone),
+                          ((404, ""), BoardGone),
+                          ((200, "<h1>Down for maintenance</h1>"), FetchError)):
+            f, _ = fetchers([("GET", r"acme\.csod\.com/ats/careersite/search\.aspx", spec)])
+            with self.assertRaises(err, msg=str(spec)) as cm:
+                f["cornerstone"].list_jobs("acme")
+            self.assertEqual(type(cm.exception) is BoardGone, err is BoardGone, str(spec))
+
     def test_pay_ranges_of_several_regions_become_one_span(self):
         from jobnoti.ats.greenhouse import gh_salary
         ranges = [{"min_cents": 11040000, "max_cents": 16560000, "currency_type": "USD", "title": "Colorado"},
