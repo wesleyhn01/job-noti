@@ -29,6 +29,15 @@ def widget_body(offset: int, size: int) -> str:
     })
 
 
+def phenom_location(p: dict) -> str:
+    """Every place of a posting: `multi_location` lists them all when there are several, while
+    `cityStateCountry` names only the first (a posting in Austin and McLean would fail a VA profile)."""
+    multi = [x for x in p.get("multi_location") or [] if isinstance(x, str) and x.strip()]
+    if len(multi) > 1:
+        return "; ".join(dict.fromkeys(x.strip() for x in multi))
+    return p.get("cityStateCountry") or p.get("location") or (multi[0] if multi else "")
+
+
 class Phenom(Fetcher):
     name = "phenom"
 
@@ -59,7 +68,7 @@ class Phenom(Fetcher):
                     id=jid,
                     title=p["title"].strip(),
                     url=f"https://{host}/us/en/job/{quote(str(p.get('jobId') or jid))}",
-                    location=p.get("cityStateCountry") or p.get("location") or "",
+                    location=phenom_location(p),
                     posted_at=dates.normalize(p.get("postedDate") or p.get("dateCreated")),
                     description_html=p.get("descriptionTeaser"),
                     needs_detail=True,

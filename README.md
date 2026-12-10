@@ -326,7 +326,9 @@ Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHO
 **New postings.** Each job is keyed `ats/board#job_id` (on Workday the requisition number, e.g.
 `R1006647-1`, so editing a posting's title or city does not announce it again; ids saved in the older
 path format are converted on the next run). The state remembers every id seen per board;
-an id not seen before is new. The first read of a board seeds it silently. A new posting is sent if
+an id not seen before is new. The first read of a board seeds it silently, except that a board added
+to a running setup still announces postings with an exact posted time after the previous scheduled read
+(what it would have sent had it been on the list; a bare date like "Posted 3 Days Ago" stays silent). A new posting is sent if
 some profile matches, it is at most 14 days old (`max_age_days`, by its posted date, else when first
 seen), and the same company + title + location was not sent in the last 30 days (`dedupe_days`; reposts
 of the same job under a new id usually come back within 2-4 weeks).

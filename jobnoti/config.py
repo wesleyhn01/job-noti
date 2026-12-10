@@ -46,6 +46,8 @@ DEFAULTS = {
     "health_alert": True,
     "health_board_days": 3,
     "health_alert_hours": 24,
+    "health_empty_days": 7,
+    "health_no_match_days": 30,
     "gone_after_runs": 3,
     "gone_after_hours": 72,
     "gone_recheck_days": 1,

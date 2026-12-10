@@ -4,6 +4,7 @@ import unittest
 from jobnoti.ats import make_fetchers
 from jobnoti.config import DEFAULTS
 from jobnoti.http import Blocked, BoardGone, FetchError
+from jobnoti.places import split_places
 
 from helpers import FakeHttp, fixture, fixture_json
 
@@ -36,6 +37,27 @@ class GreenhouseTest(unittest.TestCase):
         self.assertNotIn("&lt;", de.description_html)  # entity-escaped content decoded
         self.assertRegex(de.salary.text(), r"^\$\d+k–\$\d+k/yr$")
         self.assertNotIn("content=true", http.fake.calls[0][1])
+
+    def test_closed_posting_raises_posting_gone(self):
+        from jobnoti.http import PostingGone
+        from jobnoti.models import Job
+        f, _ = fetchers([("GET", r"/jobs/123\?pay_transparency=true", (404, {"status": 404}))])
+        with self.assertRaises(PostingGone):
+            f["greenhouse"].detail("discord", Job(id="123", title="SWE", url="u"))
+        f, _ = fetchers([("GET", r"/wday/cxs/x/Ext/job/Austin/SWE_R1", (404, ""))])
+        with self.assertRaises(PostingGone):
+            f["workday"].detail("x.wd1.myworkdayjobs.com", Job(id="R1", title="SWE", url="u", extra={"site": "Ext", "path": "/job/Austin/SWE_R1"}))
+        f, _ = fetchers([("GET", r"/postings/9", (404, {"message": "not found"}))])
+        with self.assertRaises(PostingGone):
+            f["smartrecruiters"].detail("acme", Job(id="9", title="SWE", url="u"))
+
+    def test_pay_ranges_of_several_regions_become_one_span(self):
+        from jobnoti.ats.greenhouse import gh_salary
+        ranges = [{"min_cents": 11040000, "max_cents": 16560000, "currency_type": "USD", "title": "Colorado"},
+                  {"min_cents": 12700000, "max_cents": 19050000, "currency_type": "USD", "title": "California"}]
+        self.assertEqual(gh_salary(ranges).text(), "$110.4k–$190.5k/yr")
+        self.assertEqual(gh_salary([{"min_cents": 5000, "max_cents": 6000, "title": "Hourly"}]).text(), "$50–$60/hr")
+        self.assertIsNone(gh_salary([]))
 
     def test_unchanged_listing_uses_etag(self):
         f, http = fetchers(self.routes())
@@ -308,6 +330,19 @@ class PhenomTest(unittest.TestCase):
         self.assertIn("Chewy", swe.description_html)  # JSON-LD description
         self.assertEqual(swe.posted_at, "2026-11-02")  # listing date kept over JSON-LD render date
 
+    def test_every_location_of_a_multi_location_posting(self):
+        data = fixture_json("phenom_chewy.json")
+        job = data["refineSearch"]["data"]["jobs"][0]
+        job["multi_location"] = ["Minneapolis, MN", "McLean, VA"]
+        f, _ = fetchers([("POST", r"careers\.chewy\.com/widgets", data)])
+        jobs = {j.id: j for j in f["phenom"].list_jobs("careers.chewy.com").jobs}
+        got = jobs[job["jobSeqNo"]]
+        self.assertEqual(got.location, "Minneapolis, MN; McLean, VA")
+        self.assertIn("VA", {st for pl in split_places(got.location) for st in pl.states})
+        # A single place keeps the fuller primary text
+        other = [j for j in jobs.values() if j.id != job["jobSeqNo"]][0]
+        self.assertTrue(other.location.endswith("United States of America"))
+
     def test_unexpected_answer_is_an_error_not_gone(self):
         f, _ = fetchers([("POST", r"/widgets", {"something": "else"})])
         with self.assertRaises(FetchError):
@@ -420,6 +455,10 @@ class EightfoldTest(unittest.TestCase):
         self.assertEqual(jobs[1].posted_at, "2026-11-30")  # t_create epoch seconds at midnight UTC = date
         self.assertTrue(jobs[1].url.startswith("https://explore.jobs.netflix.net/careers/job/"))
         self.assertTrue(jobs[1].needs_detail)
+        # Every place, not only the first: Los Gatos, New York and Los Angeles
+        self.assertEqual(jobs[2].location, "Los Gatos,California,United States of America; "
+                         "New York,New York,United States of America; Los Angeles,California,United States of America")
+        self.assertEqual({st for pl in split_places(jobs[2].location) for st in pl.states}, {"CA", "NY"})
 
     def test_domain_from_careers_page(self):
         f, _ = fetchers([

@@ -17,6 +17,7 @@ being read. Boards on a twice-daily schedule can get a quick first-page check on
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 import threading
 import time
 from collections import Counter, defaultdict
@@ -30,7 +31,7 @@ from .config import Board, mentions_for
 from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
 from .levels import level_of
-from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
+from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http, PostingGone
 from .models import Fetcher, Job, Listing
 from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, PLATFORM_NAMES, Notification, NotifyError, pack
 from .places import detect_workplace, split_places
@@ -80,6 +81,7 @@ class RunReport:
     notified: int = 0
     send_failed: int = 0
     detail_queued: int = 0  # detail fetch failed: retried next run
+    closed: int = 0  # the posting's page answered 404/410: closed since the listing, not sent
     posting_errors: int = 0  # postings skipped because processing them raised (a bug or odd data)
     skipped_old: int = 0
     skipped_dup: int = 0
@@ -156,6 +158,9 @@ class Runner:
             return c, None
         try:
             self.fetchers[c.board.ats].detail(c.board.board, c.job)
+        except PostingGone as e:
+            self.log(f"  {c.key}: closed ({e}), not sent")
+            return c, e
         except Exception as e:
             self.log(f"  detail failed for {c.key}: {type(e).__name__}: {str(e)[:150]}")
             return c, e
@@ -184,6 +189,11 @@ class Runner:
         if err is None:
             st.pending.pop(c.key, None)
             return True
+        if isinstance(err, PostingGone):  # closed since the listing: never sent, never retried
+            st.pending.pop(c.key, None)
+            st.record_job(c.key, self.now, status="closed")
+            self.report.closed += 1
+            return False
         prev = st.pending.get(c.key) or {}
         # Running out of time is not the posting's fault: it does not use up an attempt.
         attempts = int(prev.get("attempts") or 0) + (0 if isinstance(err, BudgetExhausted) else 1)
@@ -257,6 +267,9 @@ class Runner:
             self.http.deadline = time.monotonic() + budget * 60
         if not self.preview:
             self._migrate_ids()
+        # A board added to a running setup has its first read announce what it would have, had it been on
+        # the list (see _apply_listing). The very first run of a fresh state seeds everything silently.
+        self._established = any(self.state.is_seeded(b) for b in self.state.boards)
         todo, quick = self._plan(ignore_schedule)
         self.log(f"Fetching {len(todo)} boards ({self.report.boards_not_due} not due on their schedule"
                  + (f", {len(quick)} of them get a quick first-page check" if quick else "")
@@ -546,18 +559,29 @@ class Runner:
             st.record_ok(b.key, prev, self.now, status="suspect", note=f"empty listing (had {prev})")
             self.report.boards_suspect.append((b, f"empty listing, previously {prev}"))
             return []
+        # Any title of a category? A partial read (stopped early, or pages unchanged since last time) can
+        # show one but cannot prove there is none.
+        any_match = any(self.titles.categories_of(j.title) for j in jobs)
+        if any_match or (listed and listing.complete and not still):
+            st.record_matching(b.key, any_match, self.now)
         if not st.is_seeded(b.key) and not self.preview:
             st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete)
             st.board(b.key)["seeded_at"] = dates.iso(self.now)
             st.record_ok(b.key, listed, self.now)
             self.report.boards_seeded += 1
-            return []
+            return self._screen_all(b, self._posted_since_previous_read(b, jobs)) if self._established else []
         seen = st.seen_ids(b.key)
         new = [j for j in jobs if j.id not in seen]
         shrunk = prev >= 20 and listed < 0.3 * prev and listing.complete
         st.mark_seen(b.key, [j.id for j in jobs] + still, self.now, full=listing.complete and not shrunk)
         if listing.complete and not shrunk:
             st.prune_seen(b.key, self.now, self.cfg["seen_retention_days"])
+        elif not shrunk:
+            # A partial read (stopped at seen or too-old postings) cannot tell which ids left the board, so
+            # without this the ids of such boards were never forgotten (Workday, SmartRecruiters,
+            # Eightfold, Oracle). An id unseen this long can only come back as a posting older than
+            # max_age_days, which the age check drops before any detail is fetched.
+            st.prune_seen(b.key, self.now, self.cfg["seen_retention_days"] + self.cfg["max_age_days"] + 1)
         if shrunk:
             self.report.boards_suspect.append((b, f"listing shrank from {prev} to {listed}"))
         st.record_ok(b.key, listed if listing.complete and not shrunk else max(prev, listed), self.now)
@@ -565,6 +589,22 @@ class Runner:
         self.report.new_postings += len(new)
 
         return self._screen_all(b, new)
+
+    def _posted_since_previous_read(self, b: Board, jobs: list[Job]) -> list[Job]:
+        """On a new board's first read, the postings it would have announced had it been watched already:
+        those with an exact posting time after the previous scheduled read. A bare date ("Posted 3 Days
+        Ago", "2026-11-28") cannot tell, so those stay seeded silently."""
+        since = self.scheduler.previous_read(b, self.now)
+        out = []
+        for j in jobs:
+            if not j.posted_at or dates.DATE_ONLY.match(j.posted_at):
+                continue
+            t = dates.to_datetime(j.posted_at)
+            if t and since < t <= self.now + timedelta(minutes=5):
+                out.append(j)
+        if out:
+            self.log(f"  {b.key}: new board, {len(out)} posting(s) since the previous scheduled read")
+        return out
 
     def _note_blocked(self, b: Board) -> None:
         """After blocked_platform_limit boards of one platform in a row answer with a bot challenge, the

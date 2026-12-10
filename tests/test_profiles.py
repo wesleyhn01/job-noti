@@ -44,6 +44,17 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(places("Toronto, ON, CA"), [([], False, False)])  # CA = Canada here
         self.assertEqual(places("Chennai, TN, IN"), [([], False, False)])  # TN/IN = India here
         self.assertEqual(places("London, England, United Kingdom"), [([], False, False)])
+        self.assertEqual(places("Bengaluru, KA, IN"), [([], False, False)])
+        self.assertEqual(places("Tel Aviv, TA, IL"), [([], False, False)])
+        self.assertEqual(places("Tbilisi, Georgia"), [([], False, False)])
+
+    def test_us_city_named_like_a_country(self):
+        # "City, ST" wins over a country name in the city, and a county before a state code that is
+        # also a country code (IN, CO, IL, DE) keeps it a state
+        cases = {"Mexico, MO": ["MO"], "Peru, IN": ["IN"], "Mexico, MO, US": ["MO"], "Indianapolis, Marion, IN": ["IN"],
+                 "Denver, Denver County, CO": ["CO"], "Chicago, Cook County, IL": ["IL"], "Wilmington, New Castle, DE": ["DE"]}
+        for loc, states in cases.items():
+            self.assertEqual(places(loc), [(states, True, False)], loc)
 
     def test_multiple_and_unknown(self):
         self.assertEqual(places("San Francisco Bay Area or Remote (U.S.)"), [(["CA"], True, False), ([], True, True)])

@@ -37,6 +37,11 @@ class BoardGone(Exception):
     """The board does not exist any more (HTTP 404/410 on the listing, or the platform's own 'no such board')."""
 
 
+class PostingGone(Exception):
+    """One posting's own page answered 404/410: it was closed after the listing was read. It is dropped,
+    never sent (a board read is unaffected)."""
+
+
 class HttpStatusError(FetchError):
     def __init__(self, status: int, url: str):
         super().__init__(f"HTTP {status} for {_short(url)}")

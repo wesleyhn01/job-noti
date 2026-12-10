@@ -141,7 +141,8 @@ def _summary(r, cfg, preview: bool) -> None:
         + (f", {r.boards_platform_skipped} skipped (platform blocking the runner)" if r.boards_platform_skipped else ""))
     log(f"Postings: {r.new_postings} new, {r.details_fetched} detail pages fetched, {r.notified} {'previewed' if preview else 'sent'}, "
         f"{r.skipped_old} too old, {r.skipped_dup} duplicates, {r.send_failed} send failures, "
-        f"{r.detail_queued} detail pages to retry" + (f", {r.posting_errors} postings skipped on errors" if r.posting_errors else ""))
+        f"{r.detail_queued} detail pages to retry" + (f", {r.closed} closed since listed (not sent)" if r.closed else "")
+        + (f", {r.posting_errors} postings skipped on errors" if r.posting_errors else ""))
     for p in cfg["profiles"]:
         rej = ", ".join(f"{k} {v}" for k, v in r.rejected[p.name].most_common()) or "none"
         log(f"  profile '{p.name}': {r.matched[p.name]} matched; filtered out by {rej}")

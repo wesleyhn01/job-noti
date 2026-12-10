@@ -91,6 +91,37 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(n.sent, [])
         self.assertEqual(r.report.boards_seeded, 2)
         self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2"})
+        # Even postings from the last hour: a fresh setup has no previous read to catch up on
+        self.state = State()
+        self.fetcher.listings = {"capone": [job(1, posted="2026-11-30T19:30:00Z")], "acme": [job(3)]}
+        r, sent, n = self.run_once()
+        self.assertEqual(n.sent, [])
+
+    def test_board_added_later_announces_postings_since_the_previous_read(self):
+        self.seed()  # an established setup
+        self.boards.append(Board("NewCo", "fake", "newco", "Technology"))
+        self.fetcher.listings["newco"] = [
+            job(20, "Data Engineer", posted="2026-11-30T19:00:00Z"),      # 1 hour ago: sent
+            job(21, "Cloud Engineer", posted="2026-11-30T15:00:00Z"),     # 5 hours ago, before the previous read
+            job(22, "Security Engineer", posted="2026-11-30"),            # a bare date cannot tell: silent
+            job(23, "Account Executive", posted="2026-11-30T19:30:00Z"),  # new, but no profile wants it
+        ]
+        r, sent, n = self.run_once()
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
+        self.assertEqual(r.report.boards_seeded, 1)
+        self.assertEqual(set(self.state.seen["fake/newco"]), {"20", "21", "22", "23"})
+        r, sent, n = self.run_once(now=dates.to_datetime("2026-11-30T21:00:00Z"))
+        self.assertEqual(n.sent, [])  # not again
+
+    def test_board_added_later_on_a_schedule(self):
+        self.seed()
+        self.cfg["schedules"] = {"twice": {"times": ["13:00", "20:00"], "platforms": ["*"]}}
+        self.boards.append(Board("NewCo", "fake", "newco", "Technology"))
+        # NOW = 3 PM ET; the read before the 1 PM slot was 8 PM ET yesterday (01:00Z)
+        self.fetcher.listings["newco"] = [job(30, "Data Engineer", posted="2026-11-30T15:00:00Z"),
+                                          job(31, "Cloud Engineer", posted="2026-11-30T00:30:00Z")]
+        r, sent, n = self.run_once()
+        self.assertEqual([x.title for x in n.sent], ["Data Engineer"])
 
     def test_new_matching_posting_is_sent_once(self):
         self.seed()
@@ -132,6 +163,22 @@ class RunnerTest(unittest.TestCase):
         self.run_once(now=dates.to_datetime("2027-01-09T20:00:00Z"))
         self.fetcher.listings["capone"] = [job(1), job(2)]
         r, sent, n = self.run_once(now=dates.to_datetime("2027-01-10T20:00:00Z"))
+        self.assertEqual(n.sent, [])
+
+    def test_partial_listings_forget_ids_after_a_longer_window(self):
+        old = "2026-11-25T15:00:00Z"
+        self.seed(capone=[job(1, posted=old), job(2, posted=old)])
+        partial = lambda: Listing([job(1, posted=old)], complete=False)  # noqa: E731  stopped early: 2 not read
+        self.fetcher.listings["capone"] = partial()
+        self.run_once(now=dates.to_datetime("2026-12-31T20:00:00Z"))  # 31 days: past retention, not past 45
+        self.assertEqual(set(self.state.seen["fake/capone"]), {"1", "2"})
+        self.fetcher.listings["capone"] = partial()
+        later = dates.to_datetime("2027-01-15T20:00:00Z")  # 46 days after 2 was last seen
+        self.run_once(now=later)
+        self.assertEqual(set(self.state.seen["fake/capone"]), {"1"})
+        # If it shows up again it is "new", but far too old to send
+        self.fetcher.listings["capone"] = Listing([job(1, posted=old), job(2, posted=old)], complete=False)
+        r, sent, n = self.run_once(now=later + timedelta(hours=1))
         self.assertEqual(n.sent, [])
 
     def test_blocked_listing_is_recorded_as_blocked(self):
@@ -411,6 +458,38 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x.title for x in n.sent], ["Software Engineer"])
         self.assertEqual(self.fetcher.detail_calls, ["2", "2", "2"])
         self.assertEqual(self.state.pending, {})
+
+    def test_tracks_boards_that_list_nothing_or_nothing_matching(self):
+        self.fetcher.listings = {"capone": [job(1)], "acme": [job(9, title="Pastry Chef")]}
+        self.run_once()
+        acme, capone = self.state.boards["fake/acme"], self.state.boards["fake/capone"]
+        self.assertEqual(acme["no_match_since"], dates.iso(NOW))
+        self.assertNotIn("no_match_since", capone)
+        later = NOW + timedelta(days=1)
+        self.fetcher.listings = {"capone": [], "acme": [job(9, title="Pastry Chef"), job(10)]}
+        self.run_once(now=later)
+        self.assertNotIn("no_match_since", acme)  # a matching title appeared
+        self.assertEqual(capone["empty_since"], dates.iso(later))  # had 1: an empty listing is not "suspect" below 3
+        # A partial listing without a match proves nothing; with one, it clears the flag
+        self.fetcher.listings = {"capone": [job(1)], "acme": Listing([job(11, title="Baker")], complete=False)}
+        self.run_once(now=later + timedelta(days=1))
+        self.assertNotIn("no_match_since", acme)
+        self.assertNotIn("empty_since", capone)
+
+    def test_posting_closed_since_listed_is_dropped_not_sent(self):
+        from jobnoti.http import PostingGone
+        self.seed(capone=[job(1, needs_detail=True)])
+        self.fetcher.detail = self.failing_detail(PostingGone("workday: posting HTTP 404"))
+        self.fetcher.listings["capone"] = [job(1, needs_detail=True), job(2, needs_detail=True)]
+        r, sent, n = self.run_once()
+        self.assertEqual(n.sent, [])
+        self.assertEqual(r.report.closed, 1)
+        self.assertEqual(r.report.detail_queued, 0)  # not retried: a closed posting does not come back
+        self.assertEqual(self.state.pending, {})
+        self.assertEqual(self.state.jobs["fake/capone#2"]["status"], "closed")
+        r, sent, n = self.run_once()  # still listed (stale listing): already seen, never sent
+        self.assertEqual(n.sent, [])
+        self.assertEqual(self.fetcher.detail_calls, ["2"])
 
     def test_running_out_of_time_does_not_use_a_detail_attempt(self):
         from jobnoti.http import BudgetExhausted

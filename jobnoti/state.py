@@ -73,6 +73,9 @@ class State:
         os.makedirs(d, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".state-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
+            # Keep sort_keys=True: checkpoints run while fetcher threads add keys to `cache`, and sorting
+            # copies each dict's items in one step. Without it, a save during a run can fail with
+            # "dictionary changed size during iteration".
             json.dump(self.to_dict(), f, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             f.write("\n")
         os.replace(tmp, path)
@@ -126,8 +129,23 @@ class State:
             b["last_ok"] = dates.iso(now)
             b["last_count"] = count
             b.pop("failing_since", None)
+            if count:
+                b.pop("empty_since", None)
+                b.pop("empty_reported", None)
+            else:  # read fine, lists nothing: a wrong board id, or a company not hiring (health alert)
+                b.setdefault("empty_since", dates.iso(now))
         else:  # read, but suspicious (e.g. a sudden empty listing)
             b.setdefault("failing_since", dates.iso(now))
+
+    def record_matching(self, key: str, any_match: bool, now) -> None:
+        """Whether the board's listing holds any title of a category (for the health alert's boards that
+        never have a matching posting)."""
+        b = self.board(key)
+        if any_match:
+            b.pop("no_match_since", None)
+            b.pop("no_match_reported", None)
+        else:
+            b.setdefault("no_match_since", dates.iso(now))
 
     # -- seen ids --------------------------------------------------------------------------------
     def seen_ids(self, key: str) -> dict:

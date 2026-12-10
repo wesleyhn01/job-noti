@@ -83,17 +83,22 @@ def make_salary(lo, hi, currency: str | None = "USD", unit: str | None = None) -
 
 
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?"
-_CUR_PRE = r"(?P<@cur>US\$|CA\$|C\$|A\$|\$|€|£|USD\s?|CAD\s?|EUR\s?|GBP\s?)"
+_CUR_PRE = r"(?P<@cur>USD\s?\$|US\s?\$|CA\$|C\$|A\$|\$|€|£|USD\s?|CAD\s?|EUR\s?|GBP\s?)"
 _AMT = _CUR_PRE + r"?\s?(?P<@num>" + _NUM + r")\s?(?P<@k>[kK](?![a-z]))?"
 _SEP = r"\s?(?:-|–|—|to|and)\s?"
 _UNIT = (
-    r"(?:\s?(?:USD|CAD|EUR|GBP))?\s?(?P<unit>/\s?(?:hr|hour|yr|year|annum|month|mo)\b|per\s(?:hour|year|annum|month)\b"
+    r"(?:\s?(?P<tcur>USD|CAD|EUR|GBP)\b)?\s?(?P<unit>/\s?(?:hr|hour|yr|year|annum|month|mo)\b|per\s(?:hour|year|annum|month)\b"
     r"|an\shour\b|a\syear\b|hourly\b|annually\b|annual\b)?"
 )
 _RANGE_RE = re.compile(_AMT.replace("@", "a") + _SEP + _AMT.replace("@", "b") + _UNIT, re.I)
 _SINGLE_RE = re.compile(_CUR_PRE.replace("@", "a") + r"\s?(?P<anum>" + _NUM + r")\s?(?P<ak>[kK](?![a-z]))?" + _UNIT, re.I)
 PAY_CONTEXT = re.compile(r"salary|pay|compensation|wage|rate|range|base|earn|ote|annual|hourly|per hour|USD", re.I)
-NOT_PAY = re.compile(r"million|billion|\bm\b|\bbn\b|revenue|funding|raised|valuation|assets|budget|AUM|sales of|bonus pool", re.I)
+# Words that name the figure right after them as pay: lets a range without a currency sign
+# ("Salary: 145k-175k") or a lone figure without a unit ("Annual Salary: $140,000.00") count.
+PAY_LABEL = re.compile(r"\b(salary|pay|compensation|wage|base|hiring range|pay range|salary range)\b[^.$\d]{0,30}$", re.I)
+NOT_PAY = re.compile(r"million|billion|\bm\b|\bbn\b|revenue|funding|raised|valuation|assets|budget|AUM|sales of|bonus", re.I)
+# A figure introduced as something other than base pay ("sign-on bonus of $10,000 annually").
+NOT_PAY_BEFORE = re.compile(r"(bonus|sign[- ]?on|signing|relocation|stipend|allowance|reimburse\w*|tuition|401\(?k\)?)\W[^$\d]{0,25}$", re.I)
 
 
 def _to_float(num: str, k: str | None) -> float:
@@ -104,8 +109,8 @@ def _to_float(num: str, k: str | None) -> float:
 def _cur_code(raw: str | None, default: str = "USD") -> str:
     if not raw:
         return default
-    r = raw.strip().upper()
-    if r in ("$", "US$", "USD"):
+    r = re.sub(r"\s+", "", raw).upper()
+    if r in ("$", "US$", "USD", "USD$"):
         return "USD"
     if r in ("CA$", "C$", "CAD"):
         return "CAD"
@@ -124,36 +129,59 @@ def _plausible(lo: float, hi: float, unit: str | None) -> bool:
     return 15_000 <= lo <= 2_000_000
 
 
+def _not_pay(line: str, m: re.Match) -> bool:
+    return bool(NOT_PAY.search(line[m.end() : m.end() + 12]) or NOT_PAY_BEFORE.search(line[max(0, m.start() - 40) : m.start()]))
+
+
 def salary_from_text(text: str) -> Salary | None:
-    """Find a pay range in free text ('$120,000 - $150,000', '$55/hr', 'USD 140K–180K')."""
+    """Find the pay in free text ('$120,000 - $150,000', '$55/hr', 'USD 140K–180K', 'USD $120,400.00 -
+    USD $180,600.00/Yr.', '95,000-140,000 USD'). Several ranges of the best kind (one per region, say)
+    become one span from the lowest to the highest, so a profile's minimum is not judged on one region."""
     if not text:
         return None
     candidates: list[tuple[int, Salary]] = []
     for line in text.splitlines():
         for m in _RANGE_RE.finditer(line):
-            if not (m.group("acur") or m.group("bcur")):
+            cur = m.group("acur") or m.group("bcur") or m.group("tcur")
+            labelled = bool(PAY_LABEL.search(line[max(0, m.start() - 60) : m.start()]))
+            if not cur and not labelled:
                 continue
-            if NOT_PAY.search(line[m.end() : m.end() + 12]):
+            if _not_pay(line, m):
                 continue
             lo, hi = _to_float(m.group("anum"), m.group("ak") or m.group("bk")), _to_float(m.group("bnum"), m.group("bk"))
             unit = normalize_unit(m.group("unit"))
+            if not cur and (unit == "hour" or (unit is None and hi < 500)):
+                continue  # "Pay: 3-5" with no sign or yearly figure is too likely something else
             if not _plausible(lo, hi, unit):
                 continue
             ctx = line[max(0, m.start() - 80) : m.end() + 40]
-            candidates.append((2 if PAY_CONTEXT.search(ctx) else 1, make_salary(lo, hi, _cur_code(m.group("acur") or m.group("bcur")), unit)))
+            candidates.append((2 if PAY_CONTEXT.search(ctx) else 1, make_salary(lo, hi, _cur_code(cur), unit)))
         if not candidates:
             for m in _SINGLE_RE.finditer(line):
                 unit = normalize_unit(m.group("unit"))
-                if not unit:
-                    continue  # a lone "$50" is not pay unless it says per hour/year
                 v = _to_float(m.group("anum"), m.group("ak"))
-                if NOT_PAY.search(line[m.end() : m.end() + 12]) or not _plausible(v, v, unit):
+                if not unit:
+                    # A lone "$50" is not pay unless it says per hour/year, or is labelled as pay with a
+                    # yearly-size figure ("Annual Salary: $140,000.00", "compensation: $150k").
+                    if v < 15_000 or not PAY_LABEL.search(line[max(0, m.start() - 60) : m.start()]):
+                        continue
+                if _not_pay(line, m) or not _plausible(v, v, unit):
                     continue
-                candidates.append((1, make_salary(v, v, _cur_code(m.group("acur")), unit)))
+                candidates.append((1, make_salary(v, v, _cur_code(m.group("acur") or m.group("tcur")), unit)))
     if not candidates:
         return None
-    candidates.sort(key=lambda c: -c[0])
-    return candidates[0][1]
+    return salary_span([s for score, s in candidates if score == max(c[0] for c in candidates)])
+
+
+def salary_span(salaries: list[Salary]) -> Salary:
+    """One salary covering every given one in the first one's currency and unit, unless the result
+    would be implausible (then the first alone)."""
+    first = salaries[0]
+    same = [s for s in salaries if s.currency == first.currency and s.unit == first.unit]
+    lo, hi = min(s.lo for s in same), max(s.hi for s in same)
+    if not _plausible(lo, hi, first.unit):
+        return first
+    return Salary(lo, hi, first.currency, first.unit)
 
 
 # --- requirements ------------------------------------------------------------------------------

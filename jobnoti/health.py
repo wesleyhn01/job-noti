@@ -4,7 +4,11 @@ Without it, a platform blocking the runner (Workday's Cloudflare) or a board tha
 silently: the run log says so, but nobody reads it. Reported:
 - platforms where at least half of the boards read this run failed;
 - boards failing (error, blocked, gone, suspicious empty listing) for `health_board_days` or more;
-- alerts Discord kept refusing (3+ attempts).
+- alerts Discord kept refusing (3+ attempts);
+- quiet boards, once each: read fine but listing nothing for `health_empty_days` (a wrong board id, or a
+  company not hiring), or never a title of any category for `health_no_match_days` (worth keeping?).
+  Reported once, so a board that stays quiet does not make every day's alert; it is reported again
+  only after it lists (matching) postings and then goes quiet again.
 """
 from __future__ import annotations
 
@@ -58,11 +62,38 @@ def problems(state, boards, now, cfg) -> list[str]:
     if len(long_failing) > MAX_LINES:
         lines.append(f"... and {len(long_failing) - MAX_LINES} more boards failing for {days:g}+ days")
 
+    quiet = quiet_boards(state, boards, now, cfg)
+    for b, kind, days in quiet[:MAX_LINES]:
+        what = ("no postings listed (wrong board id, or not hiring?)" if kind == "empty"
+                else "no Software/Cybersecurity/IT/Data titles (keep watching it?)")
+        lines.append(f"`{b.key}` ({b.company}): read fine, {what} for {days} days")
+    if len(quiet) > MAX_LINES:
+        lines.append(f"... and {len(quiet) - MAX_LINES} more quiet boards (listed in the next alerts)")
+
     stuck = [e for e in state.outbox.values() if int(e.get("attempts") or 0) >= 3]
     if stuck:
         where = "written to the jobs sheet" if cfg.get("delivery") == "sheet" else "sent to Discord"
         lines.append(f"{len(stuck)} alert(s) could not be {where} after 3+ tries (still retrying)")
     return lines
+
+
+def quiet_boards(state, boards, now, cfg) -> list:
+    """(board, "empty" | "no_match", days) for working boards quiet past their threshold and not reported
+    yet, longest quiet first."""
+    out = []
+    for b in boards:
+        rec = state.boards.get(b.key) or {}
+        if rec.get("status") != "ok":
+            continue  # failing boards are reported above
+        for kind, since_key, days_key, default in (("empty", "empty_since", "health_empty_days", 7),
+                                                   ("no_match", "no_match_since", "health_no_match_days", 30)):
+            since = dates.to_datetime(rec.get(since_key))
+            limit = float(cfg.get(days_key) or default)
+            if since and not rec.get(f"{kind}_reported") and now - since >= timedelta(days=limit):
+                out.append((since, b, kind, (now - since).days))
+                break  # an empty board has no matching titles either: one line is enough
+    out.sort(key=lambda x: x[0])
+    return [(b, kind, days) for _, b, kind, days in out]
 
 
 def due(state, now, cfg) -> bool:
@@ -106,5 +137,7 @@ def maybe_send(state, boards, now, cfg, webhook, log=print, extra=None) -> bool:
         log(f"Health alert not sent: {type(e).__name__}: {str(e)[:150]}")
         return False
     state.meta["health_sent"] = dates.iso(now)
+    for b, kind, _ in quiet_boards(state, boards, now, cfg)[:MAX_LINES]:  # the ones this alert listed
+        state.board(b.key)[f"{kind}_reported"] = dates.iso(now)
     log(f"Health alert sent ({len(lines)} item(s))")
     return True

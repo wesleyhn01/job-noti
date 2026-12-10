@@ -89,6 +89,24 @@ class SalaryTest(unittest.TestCase):
             "Our customers saved $5 - $10 million last year.": None,
             "We raised $120M from top investors.": None,
             "Offices in 50 countries, 3 to 5 days in office": None,
+            # Currency before the sign, currency after the figures, no sign at all after a pay label
+            "Pay Range: USD $120,400.00 - USD $180,600.00/Yr.": "$120.4k–$180.6k/yr",
+            "Compensation range: 95,000.00-140,000.00 USD Annual": "$95k–$140k/yr",
+            "Hiring range: 115,000 - 145,000 USD": "$115k–$145k/yr",
+            "Salary: 145k-175k": "$145k–$175k/yr",
+            # A lone figure labelled as pay needs no unit
+            "Annual Salary: $140,000.00": "$140k/yr",
+            "compensation: $150k": "$150k/yr",
+            # Several ranges or figures: one span from the lowest to the highest
+            "The base pay ranges from $124,500/year in our lowest market up to $236,500/year in our highest":
+                "$124.5k–$236.5k/yr",
+            "Colorado: $110,400 - $165,600; California: $127,000 - $190,500": "$110.4k–$190.5k/yr",
+            # Not base pay
+            "$20,000 annual bonus": None,
+            "We offer a sign-on bonus of $10,000 annually. Salary $120,000 per year": "$120k/yr",
+            "Base salary $90,000 - $110,000. Up to $20,000 relocation stipend.": "$90k–$110k/yr",
+            "Team of 50 - 100 engineers; pay is great": None,
+            "Pay: 3-5 days onsite": None,
         }
         for text, want in cases.items():
             got = salary_from_text(text)

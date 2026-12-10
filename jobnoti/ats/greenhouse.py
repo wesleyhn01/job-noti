@@ -12,12 +12,14 @@ import html
 from urllib.parse import quote
 
 from .. import dates
-from ..extract import make_salary
-from ..http import FetchError
+from ..extract import make_salary, salary_span
+from ..http import FetchError, PostingGone
 from ..models import UNCHANGED, Fetcher, Job, Listing
 
 
 def gh_salary(ranges):
+    """Every pay range of the posting (often one per region) as one span, lowest to highest."""
+    found = []
     for r in ranges or []:
         try:
             lo = int(r.get("min_cents") or 0) / 100
@@ -27,8 +29,8 @@ def gh_salary(ranges):
         # No unit field: "hour" in the range title, else inferred from the amount (<500 = hourly).
         s = make_salary(lo, hi, r.get("currency_type") or "USD", "hour" if "hour" in str(r.get("title", "")).lower() else None)
         if s:
-            return s
-    return None
+            found.append(s)
+    return salary_span(found) if found else None
 
 
 class Greenhouse(Fetcher):
@@ -56,8 +58,8 @@ class Greenhouse(Fetcher):
 
     def detail(self, board, job):
         resp = self.http.get(f"https://boards-api.greenhouse.io/v1/boards/{quote(board, safe='')}/jobs/{quote(job.id)}?pay_transparency=true")
-        if resp.status_code >= 400:
-            return job
+        if resp.status_code in (404, 410):
+            raise PostingGone(f"greenhouse: posting HTTP {resp.status_code}")
         d = resp.json()
         if d.get("content"):
             job.description_html = html.unescape(d["content"])

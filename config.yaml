@@ -62,6 +62,11 @@ health_alert: true
 actions_minutes_limit: 2000  # GitHub-hosted minutes in your plan: the health alert warns when a month is on track for 90%+
 health_board_days: 3
 health_alert_hours: 24
+# Quiet boards, reported once each (again only if they recover and go quiet again): read fine but
+# listing nothing for this many days (wrong board id, or not hiring)...
+health_empty_days: 7
+# ...or never a title of any category above for this many days (worth keeping on the list?)
+health_no_match_days: 30
 
 # --- Display ----------------------------------------------------------------------------------
 timezone: America/New_York
@@ -121,6 +126,8 @@ categories:
     - '\b(ai/ml|ml|machine learning|deep learning|llm|genai|gen ai|generative ai)\b.{0,30}\b(engineer|engineering|developer)\b'
     - '\b(ai|ml|software|platform|cloud|core infrastructure|(?<!center )infrastructure|data) engineering (manager|director|lead|head)\b|\b(manager|director|head|vp),? (of )?(ai/ml|ai|ml|core infrastructure|platform|cloud|data) engineering\b'
     - '\b(ux|ui|ui/ux|design systems?|creative) engineer'
+    # Reversed order ("Engineer II, Software", "Senior Engineer - Software", "Engineer (Cloud Infrastructure)")
+    - '\b(engineer|developer|architect|programmer)\b(?:\s+(?:i{1,3}|iv|v|\d|sr\.?|senior|lead|staff|principal|associate))*\s*(?:,|-|–|\(|:)\s*(?:(?:sr\.?|senior|lead|staff|principal)\s+)?(software|full[- ]?stack|back[- ]?end|front[- ]?end|cloud|platform|infrastructure|devops|site reliability|data(?!\s*cent)|machine learning|ml|ai|mobile|ios|android|web|applications?|embedded|firmware)\b(?!\s+(support|content|marketing|sales|design))'
     # ...but not a title about hardware or manufacturing that names no software role at all
     - '!^(?!.*\b(software|developer|programmer|data(?! cent)|ml|ai|full[- ]?stack|back[- ]?end|front[- ]?end|devops|cloud|web|firmware|embedded|site reliability|sre|platform|infrastructure|application)\b).*\b(manufacturing|mechanical|electrical|electro[- ]?mechanical|structural|civil|propulsion|thermal|avionics|rf|antenna|optical|chemical|process|packaging|materials|hardware|spacecraft|satellites?|launch|radar|tire|flight|electronics|equipment|factory|bms|value|legal|solutions engineering)\b'
   Cybersecurity:
@@ -134,6 +141,8 @@ categories:
     - '\b(iam|identity (and|&) access|identity access|privileged access|identity engineer)\b'
     - '\b(grc|governance,? risk|risk (and|&) compliance|it risk|it audit|cyber risk|fedramp|cmmc|rmf)\b'
     - '\b(isso|issm|issa|isse|information systems security|ciso|control assessor)\b'
+    # Reversed order ("Engineer, Information Security", "Senior Analyst - Security")
+    - '\b(engineer|analyst|architect)\b(?:\s+(?:i{1,3}|iv|v|\d|sr\.?|senior|lead|staff|principal|associate))*\s*(?:,|-|–|\(|:)\s*(?:(?:sr\.?|senior|lead|staff|principal)\s+)?(information |cloud |network |application |product |it )?security\b'
   IT:
     - '(?-i:\bIT\b)'
     - '\binformation technology\b'
@@ -152,6 +161,8 @@ categories:
     - '\b(windows|linux|unix|server|storage|microsoft|azure|aws|it) systems? engineer\b'
     - '\bbusiness (technology|systems) (engineer|analyst)\b'
     - '\bendpoint (engineer|administrator|analyst)\b'
+    # Reversed order ("Systems Engineer - Linux", "Administrator, Windows Systems")
+    - '\b(systems? (engineer|administrator)|administrator)\b(?:\s+(?:i{1,3}|iv|v|\d|sr\.?|senior|lead|staff|principal|associate))*\s*(?:,|-|–|\(|:)\s*(?:(?:sr\.?|senior|lead|staff|principal)\s+)?(windows|linux|unix|server|storage|microsoft|azure|aws|vmware|m365|active directory)\b'
     - '!\b(facilit(y|ies)|human resources|hr partner|hrbp|procurement manager|finance manager|pricing analyst|clinical|customer service administrator)\b'
   # Opt-in: profiles that list their categories only get it when they name it.
   Data:
