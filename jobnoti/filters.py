@@ -40,6 +40,10 @@ class TitleFilter:
         return [name for name, inc, exc in self.categories
                 if any(rx.search(t) for rx in inc) and not any(rx.search(t) for rx in exc)]
 
+    def excluded(self, title: str) -> bool:
+        t = norm_title(title)
+        return any(rx.search(t) for rx in self.exclude)
+
     def match(self, title: str) -> str | None:
         cats = self.categories_of(title)
         return cats[0] if cats else None

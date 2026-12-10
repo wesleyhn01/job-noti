@@ -30,9 +30,14 @@ class NotifyError(Exception):
     """Sending failed. The message never contains the webhook URL. `permanent`: Discord rejected this
     message itself (HTTP 4xx other than 429), so sending it again cannot succeed."""
 
-    def __init__(self, message: str, permanent: bool = False):
+    def __init__(self, message: str, permanent: bool = False, code: int | None = None):
         super().__init__(message)
         self.permanent = permanent
+        self.code = code  # Discord's JSON error code, e.g. 10003 Unknown Channel (a deleted thread)
+
+
+UNKNOWN_CHANNEL = 10003
+FORUM_NEEDS_THREAD = 220001
 
 
 @dataclass
@@ -226,7 +231,7 @@ def payload(n: Notification) -> dict:
 
 class DiscordWebhook:
     def __init__(self, url: str, session: requests.Session | None = None, sleep=time.sleep, max_tries: int = 6,
-                 buttons: bool = True):
+                 buttons: bool = True, default_thread: str | None = None, default_thread_id: str | None = None):
         if not WEBHOOK_RE.match(url or ""):
             raise NotifyError("DISCORD_WEBHOOK_URL is not a Discord webhook URL")
         self._url = url
@@ -237,6 +242,10 @@ class DiscordWebhook:
         # Link buttons need ?with_components=true on webhooks no application owns. If Discord still
         # refuses them, the message goes again without, and buttons stay off for this run.
         self.buttons = buttons
+        # A forum channel's webhook needs a thread for every message: messages sent without one go to
+        # the thread `default_thread` (opened on first use; its id is then in default_thread_id).
+        self.default_thread = default_thread
+        self.default_thread_id = default_thread_id
 
     def send(self, n: Notification) -> None:
         self.send_batch([n])
@@ -253,13 +262,29 @@ class DiscordWebhook:
             self.buttons = False  # Discord refused the buttons: never lose an alert over them
             self.send_payload(batch_payload(notes, buttons=False, content=content, mentions=mentions))
 
-    def send_payload(self, body: dict) -> None:
+    def send_payload(self, body: dict, thread_id: str | None = None, thread_name: str | None = None) -> dict:
+        """Post one message; returns Discord's message object. `thread_id` posts into that thread;
+        `thread_name` opens a new post (thread) in a forum channel; the returned `channel_id` is its id."""
+        if not thread_id and not thread_name and self.default_thread:
+            if self.default_thread_id:
+                try:
+                    return self.send_payload(body, thread_id=self.default_thread_id)
+                except NotifyError as e:
+                    if e.code != UNKNOWN_CHANNEL:
+                        raise
+                    self.default_thread_id = None  # deleted: open a new one
+            msg = self.send_payload(body, thread_name=self.default_thread)
+            self.default_thread_id = str(msg.get("channel_id") or "") or None
+            return msg
+        if thread_name:
+            body = {**body, "thread_name": thread_name[:100]}
         for attempt in range(self.max_tries):
             wait = self._next_ok - time.monotonic()
             if wait > 0:
                 self.sleep(wait)
             try:
-                params = {"wait": "true", **({"with_components": "true"} if body.get("components") else {})}
+                params = {"wait": "true", **({"with_components": "true"} if body.get("components") else {}),
+                          **({"thread_id": str(thread_id)} if thread_id else {})}
                 resp = self.session.post(self._url, params=params, json=body, timeout=30)
             except requests.RequestException as e:
                 # str(e) can contain the URL: report only the exception type.
@@ -277,8 +302,15 @@ class DiscordWebhook:
             if resp.status_code >= 400:
                 # 401/403/404 mean the webhook itself is broken, not this message: retry those later.
                 permanent = resp.status_code not in (401, 403, 404)
-                raise NotifyError(f"Discord answered HTTP {resp.status_code}: {resp.text[:200]}", permanent=permanent)
-            return
+                code = _discord_code(resp)
+                hint = (" (this webhook is on a forum channel: set discord_threads: true in config.yaml)"
+                        if code == FORUM_NEEDS_THREAD else "")
+                raise NotifyError(f"Discord answered HTTP {resp.status_code}: {resp.text[:200]}{hint}",
+                                  permanent=permanent, code=code)
+            try:
+                return resp.json() if resp.content else {}
+            except ValueError:
+                return {}
         raise NotifyError("Discord kept rate-limiting or failing; giving up on this message")
 
     def _respect_bucket(self, resp) -> None:
@@ -300,3 +332,11 @@ class DiscordWebhook:
             return float(resp.headers.get("Retry-After", "2")) + 0.25
         except ValueError:
             return 2.0
+
+
+def _discord_code(resp) -> int | None:
+    try:
+        code = resp.json().get("code")
+        return int(code) if code is not None else None
+    except (ValueError, AttributeError, TypeError):
+        return None

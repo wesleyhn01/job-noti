@@ -37,7 +37,7 @@ class Taleo(Fetcher):
         if resp.status_code in (404, 410):
             raise BoardGone(f"taleo: HTTP {resp.status_code}")
         final = urlsplit(resp.url)
-        if not final.netloc.endswith("taleo.net"):
+        if not (final.hostname or "").endswith("taleo.net"):  # hostname: "x.taleo.net:443" counts
             raise FetchError(f"taleo: redirects off Taleo to {final.netloc}")
         cs = re.search(r"/careersection/([^/?#]+)/", resp.url)
         portal = re.search(r"portal=(\d+)", resp.text)

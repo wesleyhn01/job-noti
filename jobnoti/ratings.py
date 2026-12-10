@@ -20,7 +20,8 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from . import dates
-from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, Notification, NotifyError, _button, embed_chars
+from .notify import (MAX_EMBEDS, MAX_MESSAGE_CHARS, UNKNOWN_CHANNEL, Notification, NotifyError, _button,
+                     embed_chars)
 from .sheets import JOBS_TAB, RESUMES_TAB, SheetClient, col_letter, now_iso, settings
 
 SCORE_RE = re.compile(r"^(.+?)\s*[:=–-]?\s+(\d{1,3})(?:\s*/\s*100)?$|^(.+?)\s*[:=]\s*(\d{1,3})(?:\s*/\s*100)?$")
@@ -63,6 +64,17 @@ def parse_reasons(text: str, names: set[str]) -> dict[str, str]:
     return out
 
 
+def parse_notified_times(text: str) -> dict[str, object]:
+    """'Skyler 2026-12-02T20:05:00Z; …' -> {'skyler': datetime} (the latest stamp per name)."""
+    out = {}
+    for part in (text or "").split(";"):
+        name, _, stamp = part.strip().rpartition(" ")
+        dt = dates.to_datetime(stamp)
+        if name and dt and (name.lower() not in out or dt > out[name.lower()]):
+            out[name.strip().lower()] = dt
+    return out
+
+
 def parse_notified(text: str) -> set[str]:
     """'Skyler 2026-12-02T20:05:00Z; Jordan 2026-12-02T20:06:00Z' -> {'skyler', 'jordan'}."""
     out = set()
@@ -79,6 +91,8 @@ class Person:
     name: str
     user_id: str
     profiles: set[str] = field(default_factory=set)  # lower-case profile names; empty = every profile
+    row_number: int = 0    # in the Resumes tab
+    thread_id: str = ""    # their forum thread (discord_threads: true), saved in the Resumes tab
 
     @property
     def key(self) -> str:
@@ -127,25 +141,48 @@ def _table(values: list[list[str]]) -> tuple[list[str], list[dict[str, str]]]:
     return headers, rows
 
 
-def read_people(client: SheetClient, known_profiles: list[str] | None = None, log=print) -> list[Person]:
-    _, rows = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+def read_people(client: SheetClient, known_profiles: list[str] | None = None, log=print,
+                headers_out: list | None = None) -> list[Person]:
+    headers, rows = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+    if headers_out is not None:
+        headers_out[:] = headers
     known = {p.lower() for p in known_profiles or []}
     people = []
-    for r in rows:
+    for number, r in enumerate(rows, start=2):
         name = (r.get("name") or "").strip()
-        uid = re.sub(r"\D", "", r.get("discord_user_id") or "")
+        raw_uid = str(r.get("discord_user_id") or "").strip()
+        uid = re.sub(r"\D", "", raw_uid)
         if not name or ("active" in r and str(r.get("active")).strip() and not _truthy(r.get("active"))):
             continue
         if not uid:
             log(f"  Resumes: {name} has no discord_user_id: not notified")
+            continue
+        if not 17 <= len(uid) <= 20 or re.search(r"[eE][+-]?\d|[.,]", raw_uid):
+            # Typed into the sheet as a number, Google keeps ~15 digits (1.23457E+17): the ID is lost.
+            log(f"  Resumes: {name}'s discord_user_id {raw_uid!r} is not a whole Discord ID (17-20 digits). "
+                "Format column B as Plain text (Format -> Number -> Plain text; setup-sheet does this) "
+                "and paste the ID again: not notified")
             continue
         profiles = _names(r.get("profiles", ""))
         unknown = profiles - known if known else set()
         if unknown:
             log(f"  Resumes: {name} follows unknown profile(s) {', '.join(sorted(unknown))} "
                 f"(profiles.yaml has: {', '.join(known_profiles)})")
-        people.append(Person(name, uid, profiles))
+        thread = re.sub(r"\D", "", r.get("discord_thread_id") or "")
+        people.append(Person(name, uid, profiles, number, thread))
     return people
+
+
+def header_column(client: SheetClient, tab: str, headers: list[str], name: str) -> str:
+    """Column letter of header `name` in `tab`, adding it after the last header when missing."""
+    if name in headers:
+        return col_letter(headers.index(name))
+    while headers and not headers[-1]:
+        headers.pop()
+    col = col_letter(len(headers))
+    client.update([{"range": f"{tab}!{col}1", "values": [[name]]}])
+    headers.append(name)
+    return col
 
 
 def read_rows(client: SheetClient) -> tuple[str, list[Row]]:
@@ -330,26 +367,76 @@ def payload(m: Message, buttons: bool = True) -> dict:
     return body
 
 
-def send(webhook, m: Message) -> None:
+def send(webhook, m: Message, thread_id: str | None = None, thread_name: str | None = None) -> dict:
     """Send one message; if Discord refuses the Apply buttons, again without them."""
     body = payload(m, buttons=getattr(webhook, "buttons", True))
     try:
-        webhook.send_payload(body)
+        return webhook.send_payload(body, thread_id=thread_id, thread_name=thread_name) or {}
     except NotifyError as e:
-        if not (e.permanent and body.get("components")):
+        if not (e.permanent and body.get("components")) or e.code == UNKNOWN_CHANNEL:
             raise
         webhook.buttons = False
-        webhook.send_payload(payload(m, buttons=False))
+        return webhook.send_payload(payload(m, buttons=False), thread_id=thread_id, thread_name=thread_name) or {}
 
 
-def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print) -> dict:
-    """Send each person their digest. Returns counts: people, messages, jobs, failed."""
+class Destination:
+    """Where one person's digest goes: their own webhook (a private channel), else their forum thread
+    on the main webhook (discord_threads: true; created on first use, its id saved in the Resumes tab),
+    else the main webhook's channel."""
+
+    def __init__(self, person: Person, webhook, threads: bool, client: SheetClient, thread_col, log=print):
+        self.person, self.webhook, self.threads, self.client = person, webhook, threads, client
+        self.thread_col, self.log = thread_col, log
+
+    def send(self, m: Message, retry: bool = True) -> None:
+        p = self.person
+        thread_id = p.thread_id if self.threads and p.thread_id else None
+        thread_name = f"{p.name} · new jobs" if self.threads and not thread_id else None
+        try:
+            resp = send(self.webhook, m, thread_id, thread_name)
+        except NotifyError as e:
+            if thread_id and e.code == UNKNOWN_CHANNEL and retry:
+                self.log(f"  {p.name}: their thread is gone; opening a new one")
+                p.thread_id = ""
+                return self.send(m, retry=False)
+            raise
+        if thread_name:
+            p.thread_id = str(resp.get("channel_id") or "")
+            if p.thread_id and self.thread_col:
+                try:
+                    self.client.update([{"range": f"{RESUMES_TAB}!{self.thread_col}{p.row_number}",
+                                         "values": [[p.thread_id]]}])
+                except NotifyError as e:
+                    self.log(f"  {p.name}: thread opened, but saving its id failed ({e}): next run opens another")
+
+
+def render(m: Message) -> str:
+    """A message as plain text (dry runs)."""
+    out = [m.content]
+    for e in m.embeds:
+        out.append(f"  ┃ {e.get('title', '')}" + (f" — {e['author']['name']}" if e.get("author") else ""))
+        for f in e.get("fields") or []:
+            if f["name"][:1] in ("🎯", "📊"):
+                out.append(f"  ┃   {f['value']}")
+        for line in (e.get("description") or "").splitlines():
+            out.append(f"  ┃   {line}")
+    return "\n".join(out)
+
+
+def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None,
+                   dry_run: bool = False) -> dict:
+    """Send each person their digest. Returns counts: people, messages, jobs, failed, sent (per person).
+    dry_run: print the messages instead; nothing is sent or written to the sheet."""
     now = now or dates.utcnow()
     opts = options(client, cfg, log)
-    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log)
+    headers: list[str] = []
+    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log, headers_out=headers)
+    threads = bool(cfg.get("discord_threads"))
+    thread_col = header_column(client, RESUMES_TAB, headers, "discord_thread_id") \
+        if threads and people and not dry_run else None
     col, rows = read_rows(client)
     names = {p.key for p in people}
-    stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0}
+    stats = {"people": 0, "messages": 0, "jobs": 0, "failed": 0, "sent": {}}
     log(f"{len(rows)} row(s) in the sheet, {len(people)} active person(s); strong match {opts['strong_match_score']:g}+, "
         f"top {int(opts['top_matches'])} as cards")
     for person in people:
@@ -357,12 +444,20 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print)
         if not picks:
             log(f"  {person.name}: nothing new")
             continue
+        own = (person_hooks or {}).get(person.key)
+        dest = Destination(person, own or webhook, threads and not own, client, thread_col, log)
         stats["people"] += 1
         msgs = build_messages(person, picks, opts, cfg, now)
         sent_jobs = 0
         for m in msgs:
+            if dry_run:
+                where = "own channel" if own else f"thread '{person.name} · new jobs'" if dest.threads else "channel"
+                log(f"\n----- to {person.name} ({where}) -----\n{render(m)}")
+                stats["messages"] += 1
+                sent_jobs += len(m.rows)
+                continue
             try:
-                send(webhook, m)
+                dest.send(m)
             except NotifyError as e:
                 stats["failed"] += 1
                 log(f"  {person.name}: send failed ({e}); their remaining jobs are retried next run")
@@ -382,5 +477,116 @@ def notify_ratings(client: SheetClient, webhook, cfg: dict, now=None, log=print)
                 log(f"  {person.name}: sent, but marking the rows failed ({e}): they may be sent again")
                 break
         stats["jobs"] += sent_jobs
-        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) sent in {len(msgs)} message(s)")
+        stats["sent"][person.name] = sent_jobs
+        where = "own channel" if own else "thread" if dest.threads else "channel"
+        log(f"  {person.name}: {sent_jobs} of {len(picks)} job(s) {'would be ' if dry_run else ''}sent in "
+            f"{len(msgs)} message(s) ({where})")
     return stats
+
+
+# -- weekly recap -----------------------------------------------------------------------------------
+def recap_due(now, cfg: dict, last_sent) -> bool:
+    """True from recap_day at recap_time (Eastern) until a recap is sent, at most once in 6 days."""
+    day = str(cfg.get("recap_day") or "").strip().lower()[:3]
+    if not day:
+        return False
+    from .config import WEEKDAYS
+    tz = ZoneInfo(cfg["timezone"])
+    local = now.astimezone(tz)
+    hh, mm = (int(x) for x in str(cfg.get("recap_time") or "15:00").split(":"))
+    back = (local.weekday() - WEEKDAYS.index(day)) % 7
+    slot = (local - timedelta(days=back)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if slot > local:
+        slot -= timedelta(days=7)
+    if local - slot > timedelta(days=1):  # missed by more than a day: wait for next week
+        return False
+    return last_sent is None or now - last_sent > timedelta(days=6)
+
+
+def recap_messages(person: Person, rows: list[Row], opts: dict, cfg: dict, now, days: int = 7) -> Message | None:
+    """One message: what this person was sent in the last `days`, their best `recap_top` jobs, counts."""
+    since = now - timedelta(days=days)
+    picks = []
+    for r in rows:
+        sent = parse_notified_times(r.notified).get(person.key)
+        if sent and sent >= since:
+            picks.append(Pick(r, parse_scores(r.get("all_scores")).get(person.key)))
+    if not picks:
+        return None
+    picks.sort(key=Pick.rank_key)
+    strong = opts["strong_match_score"]
+    scored = [p.score for p in picks if p.score is not None]
+    best = [p for p in picks if p.score is not None][:int(cfg.get("recap_top") or 5)]
+    companies = len({p.row.get("company") for p in picks})
+    lines = [list_line(p, i, strong) for i, p in enumerate(best)] or ["No scored jobs this week."]
+    stats = [f"**{len(picks)}** jobs sent", f"**{sum(1 for s in scored if s >= strong)}** strong matches ({strong:g}+)",
+             f"from **{companies}** companies"]
+    if scored:
+        stats.append(f"average score **{sum(scored) / len(scored):.0f}**")
+    embed = {"title": f"Your best {len(best)} of the week" if best else "This week",
+             "description": "\n".join(lines)[:4000], "color": 0x3B82F6,
+             "fields": [{"name": "📊 Week", "value": " · ".join(stats), "inline": False}],
+             "footer": {"text": f"Last {days} days · every job is in the jobs sheet"}}
+    return Message(f"<@{person.user_id}> **{person.name}: your week in jobs**", [person.user_id], [embed], [], [])
+
+
+def send_recaps(client: SheetClient, webhook, cfg: dict, now=None, log=print, person_hooks: dict | None = None,
+                dry_run: bool = False) -> dict:
+    now = now or dates.utcnow()
+    opts = options(client, cfg, log)
+    people = read_people(client, [p.name for p in cfg.get("profiles") or []], log)
+    _, rows = read_rows(client)
+    threads = bool(cfg.get("discord_threads"))
+    out = {"people": 0, "failed": 0}
+    for person in people:
+        m = recap_messages(person, rows, opts, cfg, now)
+        if not m:
+            log(f"  {person.name}: no jobs sent this week, no recap")
+            continue
+        if dry_run:
+            log(f"\n----- recap to {person.name} -----\n{render(m)}")
+            out["people"] += 1
+            continue
+        own = (person_hooks or {}).get(person.key)
+        try:
+            Destination(person, own or webhook, threads and not own, client, None, log).send(m)
+            out["people"] += 1
+        except NotifyError as e:
+            out["failed"] += 1
+            log(f"  {person.name}: recap not sent ({e})")
+    return out
+
+
+# -- rating task watchdog ----------------------------------------------------------------------------
+def rating_health(client: SheetClient, cfg: dict, now) -> list[str]:
+    """Health-alert lines when the Claude rating task looks stopped or behind, or a resume has no summary."""
+    tz, label = ZoneInfo(cfg["timezone"]), cfg["timezone_label"]
+    _, rows = read_rows(client)
+    unrated = [r for r in rows if r.get("job_key") and not r.status]
+    stale_after = timedelta(hours=float(cfg.get("rating_alert_hours") or 12))
+    stale = [r for r in unrated if (dates.to_datetime(r.get("found_at")) or now) <= now - stale_after]
+    rated = [dt for dt in (dates.to_datetime(r.get("rated_at")) for r in rows) if dt]
+    last = max(rated) if rated else None
+    last_txt = f"last rating {dates.format_short(dates.iso(last), tz, label)}" if last else "no row rated yet"
+    out = []
+    if stale:
+        oldest = min(dates.to_datetime(r.get("found_at")) for r in stale)
+        out.append(f"Claude rating task: {len(stale)} job(s) found over {stale_after.total_seconds() / 3600:g} h ago "
+                   f"are still unrated (oldest {dates.format_short(dates.iso(oldest), tz, label)}; {last_txt}). "
+                   "Check the scheduled task in claude.ai: it may have stopped, lost its Google connectors, "
+                   "or hit the plan's usage limits. Unrated jobs are still sent, without scores.")
+    backlog = float(cfg.get("rating_backlog_alert") or 0)
+    if backlog and len(unrated) > backlog and not stale:
+        out.append(f"Claude rating task: {len(unrated)} rows wait to be rated ({last_txt}); it rates up to 200 a run, "
+                   "so some may go out unscored. Narrow broad profiles if this keeps happening.")
+    if rated:
+        headers, res = _table(client.get_values(f"{RESUMES_TAB}!A1:Z"))
+        if "summary" in headers:
+            missing = [r.get("name") for r in res if r.get("name") and r.get("discord_user_id")
+                       and (not str(r.get("active", "")).strip() or _truthy(r.get("active")))
+                       and not (r.get("summary") or "").strip()]
+            if missing:
+                out.append(f"Resumes without a summary: {', '.join(missing)}. If the rating task ran since they "
+                           "were added, it could not open the resume (check resume_url, and that the file is in "
+                           "your Drive); until then their jobs go out unscored.")
+    return out

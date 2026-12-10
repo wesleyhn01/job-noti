@@ -18,6 +18,26 @@ top_matches: 3               # this many best-scoring jobs are full cards with C
 rating_wait_hours: 4         # a job the rating task has not scored this long after it was found is sent unscored
 notify_lookback_days: 3      # only jobs found this recently (a person added later is not sent the whole backlog)
 notify_list_max: 40          # list at most this many more jobs per digest; the rest: "… and N more in the jobs sheet"
+# Weekly recap: one message per person with their best `recap_top` jobs of the week and counts, sent
+# by the first notify-ratings run after this day and time (Eastern). recap_day: "" turns it off.
+recap_day: sun
+recap_time: "15:00"
+recap_top: 5
+# Rows found more than this many days ago move from tab Jobs to tab Archive (0 = never), keeping the
+# sheet fast. Done by notify-ratings, never while the rating task is writing.
+archive_after_days: 60
+# Health alert (daily): warn when jobs found this many hours ago are still unrated (the Claude
+# rating task stopped, lost its connectors or hit the plan's limits), or when more than
+# rating_backlog_alert rows wait to be rated.
+rating_alert_hours: 12
+rating_backlog_alert: 200
+# Where each person's digest goes. false: the webhook's channel (one shared channel). true: the webhook
+# is on a FORUM channel and each person gets their own post (thread) in it, opened on first use (its id
+# is saved in the Resumes tab, column discord_thread_id); alerts and health messages go to a
+# "job-noti status" post. Anyone who can see the forum can read every post: for truly private
+# delivery give each person a private channel with its own webhook, in the DISCORD_PERSON_WEBHOOKS
+# secret ({"Alex": "https://discord.com/api/webhooks/..."}), which wins over this setting.
+discord_threads: false
 
 # --- Discord ----------------------------------------------------------------------------------
 # Users pinged in each alert unless a profile sets its own `mention` (Discord user ids: Settings >
@@ -39,6 +59,7 @@ salary_colors:            # yearly USD pay (mid of the range) -> colour; no pay 
 # for health_board_days or more, and alerts Discord kept refusing. It pings nobody. It goes to the
 # DISCORD_HEALTH_WEBHOOK_URL secret if set (e.g. a #job-noti-status channel), else to the main webhook.
 health_alert: true
+actions_minutes_limit: 2000  # GitHub-hosted minutes in your plan: the health alert warns when a month is on track for 90%+
 health_board_days: 3
 health_alert_hours: 24
 
@@ -96,6 +117,10 @@ categories:
     - '\bforward[- ]deployed\b'
     - '\b(solutions?|enterprise|technical|software|integration|application|salesforce|servicenow|ai|ml)\s+architect'
     - '\bendpoint client\b'
+    - '\bsys(tems?)? ?dev(elopment)? engineer\b|\bsysde\b|\bapp(lication)? dev(elopment)? engineer\b'
+    - '\b(ai/ml|ml|machine learning|deep learning|llm|genai|gen ai|generative ai)\b.{0,30}\b(engineer|engineering|developer)\b'
+    - '\b(ai|ml|software|platform|cloud|core infrastructure|(?<!center )infrastructure|data) engineering (manager|director|lead|head)\b|\b(manager|director|head|vp),? (of )?(ai/ml|ai|ml|core infrastructure|platform|cloud|data) engineering\b'
+    - '\b(ux|ui|ui/ux|design systems?|creative) engineer'
     # ...but not a title about hardware or manufacturing that names no software role at all
     - '!^(?!.*\b(software|developer|programmer|data(?! cent)|ml|ai|full[- ]?stack|back[- ]?end|front[- ]?end|devops|cloud|web|firmware|embedded|site reliability|sre|platform|infrastructure|application)\b).*\b(manufacturing|mechanical|electrical|electro[- ]?mechanical|structural|civil|propulsion|thermal|avionics|rf|antenna|optical|chemical|process|packaging|materials|hardware|spacecraft|satellites?|launch|radar|tire|flight|electronics|equipment|factory|bms|value|legal|solutions engineering)\b'
   Cybersecurity:
@@ -105,7 +130,7 @@ categories:
     - '\bdev ?sec ?ops\b'
     - '\b(appsec|application security|product security|cloud security|network security|offensive security|security engineering)\b'
     - '\b(pen(etration)?[ -]?test(er|ing)?|red team|blue team|purple team|ethical hack)'
-    - '\b(threat|vulnerability|incident response|incident responder|detection engineer|malware|dfir|digital forensics|forensics examiner)\b'
+    - '\b(threat|vulnerability|incident response|incident responder|detection engineer|detection (and|&) response|malware|dfir|digital forensics|forensics examiner)\b'
     - '\b(iam|identity (and|&) access|identity access|privileged access|identity engineer)\b'
     - '\b(grc|governance,? risk|risk (and|&) compliance|it risk|it audit|cyber risk|fedramp|cmmc|rmf)\b'
     - '\b(isso|issm|issa|isse|information systems security|ciso|control assessor)\b'
@@ -115,7 +140,11 @@ categories:
     - '\b(help ?desk|service ?desk|desktop support|end[- ]user support|technical support|tech support|deskside|field technician|computer technician)\b'
     - '\bsupport engineer(ing)?\b'
     - '\b(sys ?admin|system administrator|systems administrator|systems administration|linux administrator|windows administrator|unix administrator)\b'
-    - '\bnetwork\s+(engineer|admin|administrator|technician|analyst|architect|operations|specialist)\b'
+    - '\bnetwork(ing)?\s+((development|implementation|deployment|services|support|infrastructure|automation|reliability)\s+)?(engineer|admin|administrator|technician|analyst|architect|operations|specialist|lead)\b'
+    - '\bdata cent(er|re) (operators?|operations|site (lead|manager|technical lead)|technical lead|managers?|nights manager|it|network)\b|\binfra ?(structure)? ?delivery (install )?technician\b'
+    - '\b(erp|hris|crm)\s+(analyst|developer|consultant|engineer|administrator|architect|specialist|lead)\b'
+    - '\b(oracle|sap|workday|netsuite|salesforce|servicenow|dynamics 365|peoplesoft)\b.{0,40}\b(consultant|analyst|administrator|admin|technical lead)\b'
+    - '\b(it|computer|business|information) systems (analyst|manager|administrator|specialist)\b|\bsystems (management )?analyst\b|\bsystems? admin\b'
     - '\b(network|data cent(er|re)|server|desktop|computer)\b.{0,25}\btechnicians?\b'
     - '\b(noc|network operations)\b'
     - '\b(dba|database (administrator|admin|engineer|developer))\b'
@@ -123,12 +152,13 @@ categories:
     - '\b(windows|linux|unix|server|storage|microsoft|azure|aws|it) systems? engineer\b'
     - '\bbusiness (technology|systems) (engineer|analyst)\b'
     - '\bendpoint (engineer|administrator|analyst)\b'
-    - '!\bfacilit(y|ies)\b'
+    - '!\b(facilit(y|ies)|human resources|hr partner|hrbp|procurement manager|finance manager|pricing analyst|clinical|customer service administrator)\b'
   # Opt-in: profiles that list their categories only get it when they name it.
   Data:
     - '\b(data|research|applied|ml|machine learning|ai|decision|product) scientists?\b|\bdata science\b'
     - '\bdata (analyst|analytics)\b|\banalyst\b.{0,10}\bdata\b|\banalytics engineer'
-    - '\b(business intelligence|bi) (analyst|developer|engineer)\b'
+    - '\b(business intelligence|business intel|bi) (analyst|developer|engineer)\b'
+    - '\b(applied scien\w*|research) intern\b'
     - '\bstatisticians?\b'
     # ...but not lab science
     - '!\b(biolog\w*|chemi\w*|clinical|pharma\w*|drug|assay|cell|protein|formulation|toxicolog\w*|materials|physics|lab|process engineering)\b'
@@ -216,16 +246,16 @@ skills:
   - VMware
 
 # --- Polling schedule ---------------------------------------------------------------------
-# Boards of the platforms listed under a schedule are fetched only at the first run after each of its
-# times (in `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT). `platforms: ["*"]` = every platform
-# not listed under another schedule. Each read reports everything that appeared since the previous read
-# (postings are found by id, not by time window). 13:00 + 20:00 gave about the shortest wait from
-# posting to alert for 4,940 title-matching postings (last 60 days, 305 companies, Nov 2026): postings
-# go live mostly 10 AM-7 PM Eastern, peaking noon-4 PM. See README, "Polling schedule".
-# Everything is read twice a day so the workflow fits GitHub's 2,000 free minutes of a private repo
-# (README, "Running it for free"); the workflow fires at both possible UTC hours of each time (daylight
-# saving), and the run that is not due finds nothing to read. A run out of time leaves the rest due for
-# the next one, an hour later.
+# Platforms listed under a schedule are read only at the first run after each of its times (in
+# `timezone` above, so 1 PM / 8 PM Eastern, EST or EDT); every other platform (Greenhouse, Ashby,
+# Lever, SmartRecruiters, ...: fast, ~2-3 minutes for all ~480 boards) is read on EVERY run.
+# How often runs happen depends on where the workflow runs (README, "Running it for free"):
+# - your own machine (repository variable RUNNER_LABEL set): every hour, so fast platforms hourly;
+# - GitHub's runners: 4 runs a day around 1 PM and 8 PM (both UTC hours, for daylight saving).
+# Each read reports everything that appeared since the previous read (postings are found by id, not
+# by time window). 13:00 + 20:00 gave about the shortest wait from posting to alert for 4,940
+# title-matching postings (last 60 days, 305 companies, Nov 2026): postings go live mostly 10 AM-7 PM
+# Eastern, peaking noon-4 PM. `platforms: ["*"]` = every platform not listed under another schedule.
 # A single board can override this in companies.yaml with `schedule: every_run` or
 # `schedule: twice_daily`. `python -m jobnoti run --all-boards` ignores schedules for one run.
 schedules:
@@ -233,9 +263,16 @@ schedules:
     times: ["13:00", "20:00"]
     platforms: ["*"]
     # Between those times, every run reads just the first page (20 newest postings) of each site of
-    # these platforms (e.g. [workday]: about 1 request per Workday board per run). Off: with only the
-    # twice-daily workflow runs there is no run in between.
+    # these platforms (e.g. [workday]: about 1 request per Workday board per run). Off: the home
+    # server's crontab only runs right after each slot (docker/crontab), so there is no run in between.
     quick_check: []
+quick_check_on_github_hosted: false
+
+# Digests (notify-ratings) on hourly runs: sent at the first run after each of these times (Eastern),
+# never in between, so people get a few grouped messages a day and none overnight. Schedule the
+# Claude rating task ~15-35 minutes before each (docs/rating-prompt.md). Only used by
+# `notify-ratings --due-only`; docker/crontab sends the digests at 3 PM and 10 PM without it.
+digest_times: ["09:00", "12:00", "15:00", "18:00", "21:00"]
 
 # --- Fetching ---------------------------------------------------------------------------------
 workers: 16                 # boards fetched in parallel (shared by every platform not listed below)

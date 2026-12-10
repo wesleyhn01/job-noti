@@ -11,7 +11,7 @@ from .filters import TitleFilter
 from .http import Blocked, BoardGone, FetchError
 
 
-def check_boards(cfg: dict, boards: list[Board], http, log=print) -> list[dict]:
+def check_boards(cfg: dict, boards: list[Board], http, log=print, keep_titles: bool = False) -> list[dict]:
     fetchers = make_fetchers(http, cfg)
     titles = TitleFilter(cfg["categories"], cfg.get("title_exclude"))
 
@@ -24,6 +24,8 @@ def check_boards(cfg: dict, boards: list[Board], http, log=print) -> list[dict]:
                 raise FetchError(f"no fetcher for platform '{b.ats}'")
             listing = f.list_jobs(b.board, cutoff_days=cfg["max_age_days"])
             row["jobs"] = len(listing.jobs)
+            if keep_titles:
+                row["titles"] = [[j.title, j.location or ""] for j in listing.jobs]
             row["matching"] = sum(1 for j in listing.jobs if titles.match(j.title))
             row["status"] = "ok" if listing.jobs else "empty"
             if not listing.complete:

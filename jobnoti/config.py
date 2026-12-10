@@ -56,12 +56,25 @@ DEFAULTS = {
     "delivery": "discord",
     "sheet_rows_per_append": 100,
     "description_max_chars": 45000,
+    "discord_threads": False,
+    "actions_minutes_limit": 2000,
+    "digest_times": ["09:00", "12:00", "15:00", "18:00", "21:00"],
+    "quick_check_on_github_hosted": False,
     "strong_match_score": 70,
     "top_matches": 3,
     "rating_wait_hours": 4,
     "notify_lookback_days": 3,
     "notify_list_max": 40,
+    "rating_alert_hours": 12,
+    "rating_backlog_alert": 200,
+    "recap_day": "sun",
+    "recap_time": "15:00",
+    "recap_top": 5,
+    "archive_after_days": 60,
 }
+
+
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
 @dataclass
@@ -116,6 +129,11 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
             raise ConfigError(f"config.yaml: schedule '{name}' needs times like [\"13:00\", \"20:00\"]") from None
     if cfg["alert_layout"] not in ("fields", "lines"):
         raise ConfigError(f"config.yaml: alert_layout must be fields or lines, got {cfg['alert_layout']!r}")
+    try:
+        if not parse_times(cfg["digest_times"]):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise ConfigError('config.yaml: digest_times needs times like ["09:00", "15:00"]') from None
     if cfg["delivery"] not in ("discord", "sheet"):
         raise ConfigError(f"config.yaml: delivery must be discord or sheet, got {cfg['delivery']!r}")
     for key in ("strong_match_score", "top_matches", "rating_wait_hours", "notify_lookback_days", "notify_list_max"):
@@ -124,6 +142,19 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
                 raise ValueError
         except (TypeError, ValueError):
             raise ConfigError(f"config.yaml: {key} must be a number of 0 or more, got {cfg[key]!r}") from None
+    for key in ("rating_alert_hours", "rating_backlog_alert", "recap_top", "archive_after_days"):
+        try:
+            if float(cfg[key]) < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ConfigError(f"config.yaml: {key} must be a number of 0 or more, got {cfg[key]!r}") from None
+    day = str(cfg["recap_day"] or "").strip().lower()[:3]
+    if day and day not in WEEKDAYS:
+        raise ConfigError(f"config.yaml: recap_day must be a weekday (e.g. sun) or blank, got {cfg['recap_day']!r}")
+    try:
+        parse_times([cfg["recap_time"]])
+    except (ValueError, TypeError, AttributeError):
+        raise ConfigError(f'config.yaml: recap_time needs a time like "15:00", got {cfg["recap_time"]!r}') from None
     if cfg["color_by"] not in ("salary", "category"):
         raise ConfigError(f"config.yaml: color_by must be salary or category, got {cfg['color_by']!r}")
     steps = []

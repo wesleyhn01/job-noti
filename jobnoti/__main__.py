@@ -7,6 +7,7 @@
   python -m jobnoti run --dry-run     same, but print instead of sending and do not save state
   python -m jobnoti setup-sheet       create the jobs sheet's tabs and headers (delivery: sheet)
   python -m jobnoti notify-ratings    send each person on Discord their new jobs, best resume scores first
+  python -m jobnoti stats             GitHub minutes this month, runs, jobs found and sent, score spread
   python -m jobnoti check             test every board, report dead/empty/failing ones
   python -m jobnoti gen-companies     rebuild companies.yaml from data/companies_master.csv
 """
@@ -20,15 +21,16 @@ import os
 import sys
 import time
 
-from . import dates, health
+from . import dates, health, stats
 from .check import check_boards, format_report
 from .config import load_companies, load_config, mentions_for
 from .csv2yaml import generate
 from .notify import DiscordWebhook, Notification, NotifyError, payload
 from .profiles import ConfigError
-from .ratings import notify_ratings
-from .sheets import TABS, SheetClient, SheetSink
+from .ratings import notify_ratings, rating_health, recap_due, send_recaps
+from .sheets import RESUMES_TAB, TABS, SheetClient, SheetSink, archive_old_rows
 from .runner import Runner, make_http
+from .schedule import last_slot, next_slot, parse_times
 from .state import State
 
 
@@ -50,14 +52,44 @@ def _load(args, profiles_filter: str | None = None):
         cfg["profiles"] = [p for p in cfg["profiles"] if p.name.lower() in wanted]
         if not cfg["profiles"]:
             raise ConfigError(f"no profile named {profiles_filter!r}")
-    return cfg, _select(load_companies(args.companies), getattr(args, "only", None))
+    return cfg, _select(load_companies(getattr(args, "check_companies", None) or args.companies), getattr(args, "only", None))
 
 
-def _webhook(cfg: dict | None = None) -> DiscordWebhook:
+STATUS_THREAD = "job-noti status"
+
+
+def _webhook(cfg: dict | None = None, state: State | None = None) -> DiscordWebhook:
+    """The main webhook. With discord_threads (a forum channel), messages that belong to nobody (health
+    alerts, test alerts, delivery: discord cards) go to one "job-noti status" thread, reused via the state."""
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url:
         raise NotifyError("DISCORD_WEBHOOK_URL is not set")
-    return DiscordWebhook(url, buttons=bool((cfg or {}).get("apply_button", True)))
+    threads = bool((cfg or {}).get("discord_threads"))
+    return DiscordWebhook(url, buttons=bool((cfg or {}).get("apply_button", True)),
+                          default_thread=STATUS_THREAD if threads else None,
+                          default_thread_id=(state.meta.get("status_thread_id") if state and threads else None))
+
+
+def _person_hooks(cfg: dict) -> dict[str, DiscordWebhook]:
+    """DISCORD_PERSON_WEBHOOKS: JSON {"Alex": "<webhook url>", ...}, one webhook per person, each on a
+    channel only that person can see. Names match the Resumes tab (case-insensitively)."""
+    raw = os.environ.get("DISCORD_PERSON_WEBHOOKS", "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError
+    except ValueError:
+        log('DISCORD_PERSON_WEBHOOKS ignored: it must be JSON like {"Alex": "https://discord.com/api/webhooks/..."}')
+        return {}
+    out = {}
+    for name, url in data.items():
+        try:
+            out[str(name).strip().lower()] = DiscordWebhook(str(url).strip(), buttons=bool(cfg.get("apply_button", True)))
+        except NotifyError:
+            log(f"DISCORD_PERSON_WEBHOOKS: the entry for {name} is not a Discord webhook URL; ignored")
+    return out
 
 
 def _health_webhook(main: DiscordWebhook | None) -> DiscordWebhook | None:
@@ -65,24 +97,24 @@ def _health_webhook(main: DiscordWebhook | None) -> DiscordWebhook | None:
     url = os.environ.get("DISCORD_HEALTH_WEBHOOK_URL", "").strip()
     if url:
         try:
-            return DiscordWebhook(url)
+            return DiscordWebhook(url, default_thread=main.default_thread if main else None)
         except NotifyError as e:
             log(f"DISCORD_HEALTH_WEBHOOK_URL ignored: {e}")
     return main
 
 
-def _notifier(cfg: dict):
+def _notifier(cfg: dict, state: State | None = None):
     """Where `run` delivers new matches: Discord cards, or rows of the jobs sheet. Returns (notifier,
     webhook for the health alert or None)."""
     if cfg["delivery"] == "sheet":
         sink = SheetSink(SheetClient.from_env(os.environ), max_batch=cfg["sheet_rows_per_append"], log=log)
         try:
-            hook = _webhook(cfg)
+            hook = _webhook(cfg, state)
         except NotifyError as e:
             log(f"Health alert off: {e}")
             hook = None
         return sink, hook
-    hook = _webhook(cfg)
+    hook = _webhook(cfg, state)
     return hook, hook
 
 
@@ -145,27 +177,68 @@ def cmd_preview(args) -> int:
 def cmd_run(args) -> int:
     cfg, boards = _load(args)
     notifier = hook = None
+    state = State.load(args.state)
     if not args.dry_run:
         try:
-            notifier, hook = _notifier(cfg)
+            notifier, hook = _notifier(cfg, state)
         except NotifyError as e:
             log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
             return 2
-    state = State.load(args.state)
     runner = Runner(cfg, boards, state, log=log, checkpoint=None if args.dry_run else (lambda: state.save(args.state)))
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
     if state.outbox or state.pending:
         log(f"Queued for the next run: {len(state.outbox)} message(s) to resend, {len(state.pending)} detail page(s) to retry")
+    sheet_client = _stats_client(notifier)
     health_hook = None if args.dry_run else _health_webhook(hook)
     if health_hook:
-        health.maybe_send(state, boards, runner.now, cfg, health_hook, log=log)
+        def extra():
+            lines = [stats.minutes_warning(sheet_client, cfg, runner.now)]
+            if cfg["delivery"] == "sheet":
+                lines += rating_health(sheet_client, cfg, runner.now)
+            return lines
+        extra = extra if sheet_client else None
+        health.maybe_send(state, boards, runner.now, cfg, health_hook, log=log, extra=extra)
+    if hook and hook.default_thread_id:
+        state.meta["status_thread_id"] = hook.default_thread_id
     if args.dry_run:
         log(f"\n===== DRY RUN: {len(sent)} notification(s) would be sent (state not saved) =====")
         _print_notifications(sent, args.show_payload)
     else:
         state.save(args.state)
     _summary(runner.report, cfg, preview=args.dry_run)
+    if not args.dry_run:
+        r = runner.report
+        stats.record(sheet_client, "run", {
+            "boards_read": r.boards_ok + r.boards_unchanged + r.boards_seeded,
+            "boards_failing": len(r.boards_error) + len(r.boards_gone) + len(r.boards_suspect),
+            "new_postings": r.new_postings,
+            ("rows_added" if cfg["delivery"] == "sheet" else "jobs_sent"): r.notified,
+            "failures": r.send_failed}, log=log)
     return 1 if runner.report.send_failed else 0
+
+
+def _stats_client(notifier) -> SheetClient | None:
+    """The sheet client for the Stats tab: the jobs sheet's, else one from the environment, else None."""
+    if isinstance(notifier, SheetSink):
+        return notifier.client
+    if os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") and os.environ.get("JOB_SHEET_ID"):
+        try:
+            return SheetClient.from_env(os.environ)
+        except NotifyError:
+            return None
+    return None
+
+
+def cmd_stats(args) -> int:
+    cfg = load_config(args.config, args.profiles)
+    try:
+        lines = stats.report(SheetClient.from_env(os.environ), cfg, days=args.days)
+    except NotifyError as e:
+        log(str(e))
+        return 2
+    text = "\n".join(lines)
+    log(f"```\n{text}\n```" if args.markdown else text)
+    return 0
 
 
 def cmd_test_webhook(args) -> int:
@@ -199,6 +272,9 @@ def cmd_setup_sheet(args) -> int:
     try:
         client = SheetClient.from_env(os.environ)
         done = client.ensure_tabs(TABS, log=log)
+        text = client.text_columns(RESUMES_TAB, ["discord_user_id", "discord_thread_id"])
+        if text:
+            done.append(f"formatted {', '.join(text)} of {RESUMES_TAB} as plain text")
     except NotifyError as e:
         log(str(e))
         return 2
@@ -209,22 +285,113 @@ def cmd_setup_sheet(args) -> int:
 
 def cmd_notify_ratings(args) -> int:
     cfg = load_config(args.config, args.profiles)
+    now = dates.utcnow()
+    state = State.load(args.state) if args.state else None
+    digest = True
+    if args.due_only:
+        # Hourly runs (a self-hosted runner): send only at the first run after each of digest_times.
+        tz = ZoneInfo(cfg["timezone"])
+        slot = last_slot(now, parse_times(cfg["digest_times"]), tz)
+        done = dates.to_datetime((state.meta if state else {}).get("digest_done"))
+        if done and done >= slot:
+            nxt = next_slot(now, parse_times(cfg["digest_times"]), tz)
+            log(f"No digest due (last one {dates.format_short(dates.iso(done), tz, cfg['timezone_label'])}; "
+                f"next after {nxt.strftime('%-I:%M %p')} {cfg['timezone_label']})")
+            digest = False
     try:
         client = SheetClient.from_env(os.environ)
-        hook = _webhook(cfg)
-        stats = notify_ratings(client, hook, cfg, log=log)
+        hook = None if args.dry_run else _webhook(cfg, state)
+        failed = 0
+        if digest:
+            result = notify_ratings(client, hook, cfg, now=now, log=log, person_hooks=_person_hooks(cfg),
+                                    dry_run=args.dry_run)
+            failed = result["failed"]
+            if args.dry_run:
+                log(f"\nDRY RUN: {result['people']} person(s), {result['jobs']} job(s) in {result['messages']} "
+                    "message(s) would be sent; nothing sent or written")
+                return 0
+            log(f"Sent {result['people']} person(s) their new jobs: {result['jobs']} job(s) in {result['messages']} message(s)"
+                + (f", {failed} failure(s) (retried next run)" if failed else ""))
+            stats.record(client, "notify-ratings", {"people": result["people"], "jobs_sent": result["jobs"],
+                                                    "messages": result["messages"], "failures": failed,
+                                                    "sent_per_person": result["sent"]}, log=log)
+        if not args.dry_run:
+            if recap_due(now, cfg, stats.last_run(client, "recap")):
+                log("\n----- weekly recap -----")
+                rec = send_recaps(client, hook, cfg, now=now, log=log, person_hooks=_person_hooks(cfg))
+                stats.record(client, "recap", {"people": rec["people"], "failures": rec["failed"]}, log=log)
+            archive_old_rows(client, cfg["archive_after_days"], now, log=log)
     except NotifyError as e:
         log(str(e))
         return 2
-    log(f"Sent {stats['people']} person(s) their new jobs: {stats['jobs']} job(s) in {stats['messages']} message(s)"
-        + (f", {stats['failed']} failure(s) (retried next run)" if stats["failed"] else ""))
-    return 1 if stats["failed"] else 0
+    if state is not None:
+        if digest and not failed:
+            state.meta["digest_done"] = dates.iso(now)  # a failure leaves it due: the next hour retries
+        if hook and hook.default_thread_id:
+            state.meta["status_thread_id"] = hook.default_thread_id
+        state.save(args.state)
+    return 1 if failed else 0
+
+
+def cmd_recap(args) -> int:
+    cfg = load_config(args.config, args.profiles)
+    try:
+        client = SheetClient.from_env(os.environ)
+        hook = None if args.dry_run else _webhook(cfg)
+        rec = send_recaps(client, hook, cfg, log=log, person_hooks=_person_hooks(cfg), dry_run=args.dry_run)
+    except NotifyError as e:
+        log(str(e))
+        return 2
+    if not args.dry_run:
+        stats.record(client, "recap", {"people": rec["people"], "failures": rec["failed"]}, log=log)
+    log(f"Recap {'would go' if args.dry_run else 'sent'} to {rec['people']} person(s)")
+    return 1 if rec["failed"] else 0
+
+
+def cmd_discover(args) -> int:
+    from . import discover as dz
+    cfg = load_config(args.config, args.profiles)
+    _, rows = dz.load_rows(args.csv)
+    todo = dz.missing_rows(rows)
+    if args.only:
+        want = {w.strip().lower() for w in args.only.split(",")}
+        todo = [r for r in todo if r["Company"].strip().lower() in want]
+    todo = dz.shard(todo, args.shard)[: args.limit or None]
+    log(f"Discovering boards for {len(todo)} compan{'y' if len(todo) == 1 else 'ies'}")
+    http = make_http(cfg)
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
+    results = dz.Discoverer(http, cfg, log=log, crawl=not args.no_crawl, probe=not args.no_probe).run(
+        todo, workers=args.workers, deadline=deadline)
+    dz.save(results, args.out)
+    for line in dz.summarize(results):
+        log(line)
+    log(f"Wrote {args.out}")
+    return 0
+
+
+def cmd_discover_apply(args) -> int:
+    from . import discover as dz
+    results = []
+    for path in args.files:
+        with open(path, encoding="utf-8") as f:
+            results += json.load(f)
+    dz.apply(results, args.csv, log=log)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(generate(args.csv))
+    log(f"Regenerated {args.out}")
+    return 0
 
 
 def cmd_check(args) -> int:
     cfg, boards = _load(args)
     log(f"Checking {len(boards)} boards...")
-    rows = check_boards(cfg, boards, make_http(cfg), log=log)
+    rows = check_boards(cfg, boards, make_http(cfg), log=log, keep_titles=bool(args.titles))
+    if args.titles:
+        with open(args.titles, "w", encoding="utf-8") as f:
+            for r in rows:
+                for title, loc in r.pop("titles", []):
+                    f.write("\t".join((r["board"], (title or "").replace("\t", " ").replace("\n", " "),
+                                       (loc or "").replace("\t", " ").replace("\n", " "))) + "\n")
     report = format_report(rows)
     log(report)
     if args.report:
@@ -273,13 +440,44 @@ def main(argv=None) -> int:
 
     sub.add_parser("setup-sheet", help="create the jobs sheet's tabs and header rows (needs GOOGLE_SERVICE_ACCOUNT_JSON, "
                    "JOB_SHEET_ID)").set_defaults(func=cmd_setup_sheet)
-    sub.add_parser("notify-ratings", help="send each person on Discord their new jobs, best resume scores first"
-                   ).set_defaults(func=cmd_notify_ratings)
+    n = sub.add_parser("notify-ratings", help="send each person on Discord their new jobs, best resume scores first")
+    n.add_argument("--due-only", action="store_true",
+                   help="send only if one of config.yaml digest_times passed since the last digest (needs --state)")
+    n.add_argument("--state", help="state file recording the last digest (and the status thread)")
+    n.add_argument("--dry-run", action="store_true", help="print each person's message; send and write nothing")
+    n.set_defaults(func=cmd_notify_ratings)
+    rc = sub.add_parser("recap", help="send each person their weekly recap now (best jobs of the last 7 days)")
+    rc.add_argument("--dry-run", action="store_true", help="print the recaps; send and write nothing")
+    rc.set_defaults(func=cmd_recap)
+
+    st = sub.add_parser("stats", help="GitHub minutes this month, runs, postings found, jobs sent, score spread")
+    st.add_argument("--days", type=int, default=7, help="period for the run and job numbers (default 7)")
+    st.add_argument("--markdown", action="store_true", help="wrap in a code block (for the Actions summary)")
+    st.set_defaults(func=cmd_stats)
+
+    d = sub.add_parser("discover", help="find job boards for companies of the CSV that have none (open network needed)")
+    d.add_argument("--csv", default="data/companies_master.csv")
+    d.add_argument("--out", default="discover.json")
+    d.add_argument("--shard", help="k/n: only every n-th company starting at k (parallel runs)")
+    d.add_argument("--only", help="comma-separated company names")
+    d.add_argument("--limit", type=int, default=0)
+    d.add_argument("--workers", type=int, default=12)
+    d.add_argument("--minutes", type=float, default=0, help="stop after this long (0 = no limit)")
+    d.add_argument("--no-crawl", action="store_true")
+    d.add_argument("--no-probe", action="store_true")
+    d.set_defaults(func=cmd_discover)
+    da = sub.add_parser("discover-apply", help="write verified boards from discover JSON files into the CSV and companies.yaml")
+    da.add_argument("files", nargs="+")
+    da.add_argument("--csv", default="data/companies_master.csv")
+    da.add_argument("--out", default="companies.yaml")
+    da.set_defaults(func=cmd_discover_apply)
 
     c = sub.add_parser("check", help="test every board and report dead or empty ones")
     c.add_argument("--only", help=only_help)
+    c.add_argument("--companies", dest="check_companies", help="check this companies file instead (e.g. data/candidates.yaml)")
     c.add_argument("--report", help="also write the report to this file")
     c.add_argument("--json", help="also write per-board rows as JSON")
+    c.add_argument("--titles", help="also write every posting's board, title and location (TSV)")
     c.set_defaults(func=cmd_check)
 
     g = sub.add_parser("gen-companies", help="regenerate companies.yaml from the CSV")

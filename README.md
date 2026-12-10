@@ -64,7 +64,12 @@ With `delivery: sheet` (the current setting), twice a day:
 Home server     1:05 PM / 8:05 PM ET    read every board → append each new matching posting to the sheet
 Claude task     2:13 PM / 9:13 PM ET    score each new row 0-100 against every resume → write the scores
 Home server     3 PM / 10 PM ET         per person: ONE Discord message with ALL their new jobs, best first
+                                        (+ Sundays: a weekly recap; + rows over 60 days old move to tab Archive)
 ```
+
+More digests a day: `notify-ratings --due-only --state state/state.json` sends only when one of
+`digest_times` (9 AM, noon, 3, 6 and 9 PM) has passed since the last digest, so it can run hourly
+from `docker/crontab`.
 
 Discord is where people look; the sheet is the backup and the place the scores live. Every posting
 that passes `profiles.yaml` goes into the sheet, and every one reaches the people who follow its
@@ -95,12 +100,30 @@ profile on Discord, whatever its score: the score decides the order, not whether
   `job_key` is unique (`ats/board#id`); a row is never added twice. N is blank for a new row, `rated`
   or `error` after the Claude task. The description (cut at 45,000 characters, `description_max_chars`)
   is there so the rating never needs to open job sites.
-- **`Resumes`** (you fill it): `name | discord_user_id | profiles | resume_url | active`. `profiles`
-  = the `profiles.yaml` names this person follows, comma-separated (e.g. `Virginia SWE`), blank = all;
-  `resume_url` a Google Doc or a PDF in your Drive; `active` TRUE/FALSE.
+- **`Resumes`**: `name | discord_user_id | profiles | resume_url | active | preferences |
+  discord_thread_id | summary | summary_updated`. You fill the first six: `profiles` = the
+  `profiles.yaml` names this person follows, comma-separated (e.g. `Virginia SWE`), blank = all;
+  `resume_url` a Google Doc or a PDF in your Drive; `active` TRUE/FALSE; `preferences` free text the
+  scores respect ("no on-site; open to Austin; prefer security over IT support"). Actions writes
+  `discord_thread_id` (forum mode, below); the Claude task writes `summary` and `summary_updated`.
+  `setup-sheet` formats the two id columns as plain text: typed as a number, Google keeps ~15 digits
+  and a Discord id is lost (a run that sees one says so and skips that person).
 - **`Settings`** (optional): rows `name | value` that override `config.yaml` for the messages:
   `strong_match_score` (70), `top_matches` (3), `rating_wait_hours` (4), `notify_lookback_days` (3),
   `notify_list_max` (40).
+- **`Archive`** (added when first needed): rows over `archive_after_days` (60) old, same columns as `Jobs`.
+- **`Stats`** (added by the first run): one row per run: runner, job seconds, billed minutes, boards
+  read and failing, new postings, rows added, jobs sent per person. `python -m jobnoti stats` (or
+  **Run workflow → `stats`**) summarizes it: minutes this month and the projection, runs, finds, and
+  each person's score spread. The daily health alert warns when GitHub-hosted minutes head past 90%
+  of `actions_minutes_limit` (2,000).
+
+**Resume summaries.** Each rating run first checks every active resume's modified time in Drive; a
+new or changed resume is read once and condensed into `summary` (target roles, years and level,
+skills, certifications, degree, clearance/authorization, location, highlights; ≤1,500 characters).
+Scoring then works from the summary and `preferences`, which is faster, uses less of the Claude
+plan, and keeps scores consistent from run to run. Edit a resume and the next run re-summarizes it;
+clear a `summary` cell to force it.
 
 **Messages** (`python -m jobnoti notify-ratings`). For each active person, every new row of a
 profile they follow goes into **one** message that pings only them:
@@ -118,6 +141,19 @@ The scores come from the rating task, which runs about 30 minutes before. A job 
 still sent, with "–" as its score and counted as "not rated", so no job waits on the rating. A
 person whose resume could not be scored sees the job unscored too. Only jobs found in the last
 `notify_lookback_days` (3) are sent, so a person added later does not get the whole backlog.
+
+**Where the messages go** (most private first):
+
+1. `DISCORD_PERSON_WEBHOOKS` secret, JSON `{"Alex": "<webhook url>", …}`: each named person's digest
+   goes to their own channel (make a private channel per person that only they and you can see,
+   **Edit channel → Integrations → Webhooks → New webhook**). Truly private.
+2. `discord_threads: true` in `config.yaml`, with `DISCORD_WEBHOOK_URL` a **forum** channel's webhook:
+   each person gets one post, "Alex · new jobs", that every digest adds to (Discord follows it for
+   them; the id is kept in `discord_thread_id`, and a deleted post is recreated). Tidy, but everyone
+   who sees the forum can read every post. Status messages go to a "job-noti status" post.
+3. Otherwise everything goes to the one channel, each message pinging only its person.
+
+Discord webhooks cannot create private threads, hence option 1 for privacy.
 
 After each message, `Name <time>` is added to column T of its rows, so a re-run never sends a job
 to the same person twice; a failed send leaves T alone and the next notify run retries. A job of a
@@ -146,20 +182,33 @@ profile two people follow is in both messages, with each one's own score and rea
 7. **Claude**: in claude.ai **Settings → Connectors**, connect *Google Sheets* and *Google Drive*. Then
    create the scheduled task with the prompt in [`docs/rating-prompt.md`](docs/rating-prompt.md)
    (sheet id filled in), new session per run, those two connectors, schedule 2:13 PM and 9:13 PM
-   Eastern (`CRON_TZ=America/New_York 13 14,21 * * *`). Claude can create it for you from a session
+   Eastern (`CRON_TZ=America/New_York 13 14,21 * * *`; that file has the self-hosted schedule too). Claude can create it for you from a session
    in this repository: ask it to "create the rating scheduled task from docs/rating-prompt.md".
 8. **First runs**: `test-webhook` (checks Discord), then `run` (seeds silently: the first read only
-   records what is already posted; the sheet fills from the next read on). `notify-ratings` can be
-   started by hand any time; it never sends anyone a job twice.
+   records what is already posted; the sheet fills from the next read on). `notify-dry-run` prints
+   what each person would get, sending nothing; `notify-ratings` can be started by hand any time; it
+   never sends anyone a job twice.
 
 ### Things to know
 
 - **Latency**: a posting reaches you up to ~12 h after it goes up plus ~2 h for rating and the
-  notify run (twice-daily reads), instead of within the hour. That buys the free private minutes and
-  one grouped ping per person.
-- **Cost**: Actions ≈ 1,400-1,650 of the 2,000 free private minutes a month (estimate, see *Running
-  it for free*). The Claude task runs on your Claude plan: no API bill, but it counts toward the plan's
-  usage limits (twice a day, tens of rows per run).
+  notify run (twice-daily reads). A self-hosted runner brings it to the next digest, ~3 h.
+- **Cost**: Actions ≈ 1,400-1,650 of the 2,000 free private minutes a month (the `Stats` tab tracks
+  the real figure). The Claude task runs on your Claude plan: no API bill, but it counts toward the
+  plan's usage limits (twice a day; resume summaries and 20-row chunks keep each run small).
+- **Rating backlog**: each rating run takes up to 200 unrated rows, oldest first, in chunks of 20
+  (progress is saved after each chunk); the rest wait for the next run. Rows still unrated after
+  `rating_wait_hours` go out unscored rather than wait.
+- **Watchdog**: the daily health alert says when jobs found over 12 h ago (`rating_alert_hours`) are
+  still unrated (the task stopped, lost its connectors or hit the plan's limits), when more than
+  200 rows wait (`rating_backlog_alert`), and which active people have no resume summary.
+- **Weekly recap**: the first notify run after Sunday 3 PM ET (`recap_day`, `recap_time`) sends each
+  person their best 5 jobs of the week (`recap_top`) with the counts: jobs sent, strong matches,
+  companies, average score. `recap` (Run workflow) sends one now; `recap_day: ""` turns it off.
+- **Archive**: notify runs move rows found over 60 days ago (`archive_after_days`; 0 = never) to tab
+  `Archive`, copying before deleting, and never within 45 minutes of the rating task's last write
+  (the task also finds rows by `job_key`, so moved rows cannot get the wrong scores). An archived
+  posting is never added again.
 - **Scores vary a little**: an LLM's scores are not exactly repeatable. The fixed rubric in the prompt
   keeps them comparable; `rating_status` and `notified` make each row rated once and each job sent
   once per person. To re-rate a row, clear its N cell (before the notify run, or it goes out unscored
@@ -167,63 +216,68 @@ profile two people follow is in both messages, with each one's own score and rea
 - **Volume**: everyone gets every job of their profiles, so a broad profile ("Tech 115K+") can mean
   dozens of jobs per message. The ranking keeps the best on top; narrow the profiles in
   `profiles.yaml`, or lower `notify_list_max`, if it gets too long.
-- **Two notify runs per slot**: each slot fires at both UTC hours (daylight saving). The first sends
-  what is rated; the second sends only rows rated or found since (usually nothing).
+- **Two notify runs per slot** (GitHub's runners): each slot fires at both UTC hours (daylight
+  saving). The first sends what is rated; the second sends only rows rated or found since (usually
+  nothing). On a self-hosted runner each digest time is sent once (`digest_done` in the state).
 - **GitHub schedule delays**: scheduled runs often start 10-40 minutes late, hence the hour of slack
   before the rating and the notify run. Each cron fires at both possible UTC hours (daylight saving);
   the one that is not due finds nothing to do.
 - **Discord** still gets the daily health alert (`DISCORD_HEALTH_WEBHOOK_URL`, else the main webhook).
-- **Size**: a sheet holds 10 million cells; 20 columns × ~100 rows a day lasts years. Archive old rows
-  (move them to another tab) if it gets slow.
+- **Size**: a sheet holds 10 million cells; 20 columns × ~100 rows a day lasts years, and the archive
+  keeps the `Jobs` tab to about two months.
 - **Privacy**: the sheet is readable by the service account, and the sheet and resumes by Claude
   through your connectors. Keep the repository private.
 
 ## Profiles (`profiles.yaml`)
 
+Five settings, all optional. **A setting you leave out lets everything through**: no `salary` means a
+$60k and a $160k job both pass (as long as the rest fits). A job that does not state something (no
+pay listed, no location, no level in the title) also passes that setting, so nothing is lost for
+missing data.
+
 ```yaml
 profiles:
   - name: Virginia SWE
-    categories: [Software]
-    title_include: ['software (engineer|developer|development)', '\b(back[- ]?end|front[- ]?end|full[- ]?stack)\b']
-    locations: [VA]
+    titles: [Software]
+    location: [VA]
 
   - name: Tech 115K+
-    categories: [Software, Cybersecurity, IT]
-    min_salary: 115k
-    unknown_salary: exclude
+    titles: [Software, Cybersecurity, IT]
+    salary: 115k
+    location: [US, Remote US]
 
-  - name: Remote entry-level, no clearance        # more examples
-    locations: [Remote US]
-    workplace: [remote]
-    max_years: 2
-    clearance: exclude
-    title_exclude: ['senior|staff|principal|lead|manager|director']
-    mention: ['$DISCORD_USER_IDS_FRIEND']
+  - name: Entry-level DMV, hybrid or remote      # more examples
+    titles: [Software, "salesforce administrator"]
+    location: [VA, DC, MD]
+    workplace: [hybrid, remote]
+    experience: [intern, junior, associate]
 ```
 
 | Setting | What it does |
 |---|---|
 | `name` | shown in the alert footer (required, unique) |
-| `categories` | title categories from `config.yaml`: `Software`, `Cybersecurity`, `IT`, `Data` (data/ML/research scientists, data analysts, analytics, BI) (default: all) |
-| `title_include` / `title_exclude` | regexes; the title must match one / must match none |
-| `companies` / `exclude_companies` | company names; whole words of the name are enough (`capital` matches Capital One, `ge` does not match Edgewater) |
-| `sectors` | sector or sub-sector names from `companies.yaml` (e.g. `Financial Services`) |
-| `locations` | any of: a state (`VA`, `Virginia`), `US`, `Remote` (remote anywhere), `Remote US`, a city or country (`Arlington, VA`, `Austin`, `Canada`), or `/regex/` |
-| `exclude_locations` | same kinds; drops those locations (a posting with no location left is dropped) |
-| `workplace` | any of `remote`, `hybrid`, `onsite` |
-| `min_salary` | yearly USD, `115000` or `115k`; hourly pay counts ×2080, monthly ×12 |
-| `salary_basis` | which part of a range must reach `min_salary`: `mid` (default: $100k–$130k counts as $115k), `min`, `max` |
-| `max_years` | skip postings asking for more years of experience |
-| `clearance` | `exclude`: skip jobs needing Secret / Top Secret / TS-SCI / polygraph; `only`: just those (Public Trust is not counted) |
-| `unknown_location` / `unknown_workplace` / `unknown_salary` | `include` (default) or `exclude` a posting that does not state it |
-| `mention` | who this profile pings: user ids, or `$NAME` of an env var / secret holding ids (add `NAME: ${{ secrets.NAME }}` to the workflow's Run step) |
-| `enabled` | `false` pauses the profile |
+| `titles` | title categories from `config.yaml` (`Software`, `Cybersecurity`, `IT`, `Data`) and/or words a title must contain (`"salesforce administrator"`) |
+| `salary` | yearly USD minimum, `115000` or `115k`; hourly pay counts ×2080, monthly ×12. Jobs with no pay listed are still reported |
+| `location` | states (`VA` or `Virginia`), cities (`Arlington, VA`, `Austin`), `US`, `Remote` (anywhere), `Remote US`, countries (`Canada`), or `/regex/` |
+| `workplace` | any of `remote`, `hybrid`, `in-office` (or `onsite`) |
+| `experience` | levels from the title (and years asked, when the title has none): `intern`, `junior` (entry, new grad, I), `associate`, `mid` (II), `senior` (Sr, III, lead), `staff` (principal), `manager` (director, VP). `above` = mid and over, `senior+` = senior and over |
+
+Advanced settings (rarely needed): `title_include` / `title_exclude` (regexes), `companies` /
+`exclude_companies` (whole words of the name: `capital` matches Capital One), `sectors` (from
+`companies.yaml`), `exclude_locations`, `max_years`, `clearance` (`exclude` skips Secret / TS / TS-SCI /
+polygraph jobs, `only` keeps just those), `salary_basis` (`mid` default: $100k–$130k counts as $115k;
+`min`, `max`), `unknown_salary` / `unknown_location` / `unknown_workplace` (`include` default, or
+`exclude`), `mention` (Discord user ids or `$SECRET_NAME`), `enabled: false`. The older names
+(`categories`, `locations`, `min_salary`) still work.
 
 How matching works:
 
-- **Locations:** "McLean, VA", "US-VA-Reston", "Tulsa, OK, US, 74101", "Arlington, Virginia" and
-  major metros ("San Francisco Bay Area", "NYC") are all understood; "Toronto, ON, CA" is Canada,
-  not California. A posting with several locations matches if any of them does.
+- **Locations:** "McLean, VA", "Richmond VA", "VA-Springfield", "US-VA-Reston", "Tulsa, OK, US, 74101",
+  "Arlington, Virginia", bare cities and counties ("Reston", "Fairfax County", ~1,000 US cities in
+  `jobnoti/gazetteer.py`) and metros ("San Francisco Bay Area", "NYC") are all understood; "Toronto,
+  ON, CA" is Canada, not California, and "Bengaluru" or "London" alone is abroad. A name shared by
+  several states ("Arlington", "Springfield", bare "Washington" = DC or WA) matches each of them. A
+  posting with several locations matches if any of them does.
 - **Workplace** comes from the platform when it has a field for it (Ashby, Lever, SmartRecruiters,
   Eightfold, Comeet, Workable, Dayforce, JSON-LD), else from the location/title ("Remote (U.S.)",
   "(Hybrid)"), else from explicit description phrases ("this role is hybrid", "3 days a week in the office").
@@ -251,11 +305,19 @@ generated from `data/companies_master.csv` by `python -m jobnoti gen-companies`.
 | `python -m jobnoti run --dry-run` | the same without sending or saving |
 | `python -m jobnoti run --all-boards` | ignore the twice-daily schedule for one run |
 | `python -m jobnoti setup-sheet` | create the jobs sheet's tabs and headers (needs `GOOGLE_SERVICE_ACCOUNT_JSON`, `JOB_SHEET_ID`) |
-| `python -m jobnoti notify-ratings` | send each person one Discord message with their new jobs, top 3 scores as cards |
+| `python -m jobnoti notify-ratings [--due-only --state state/state.json]` | send each person one Discord message with their new jobs, top 3 scores as cards (`--due-only`: only when a `digest_times` slot has passed since the last digest) |
+| `python -m jobnoti notify-ratings --dry-run` | print what each person would get; nothing sent or written |
+| `python -m jobnoti recap [--dry-run]` | send each person their weekly recap now (it also goes out by itself, `recap_day`) |
+| `python -m jobnoti stats [--days 7] [--markdown]` | minutes this month, runs, finds, scores per person, from the `Stats` and `Jobs` tabs |
 | `python -m jobnoti check` | test every board, report dead/empty/blocked ones |
+| `python -m jobnoti check --companies data/candidates.yaml` | test boards from another file (candidate own-site boards) |
+| `python -m jobnoti discover [--shard 1/2] [--only 'Name,Name']` | find job boards for CSV companies that have none: verifies CSV leads, looks the website up on Wikidata, crawls its careers pages for ~30 ATS signatures, probes Greenhouse/Lever/Ashby/SmartRecruiters/Workable slugs, and test-reads every candidate; writes `discover.json` |
+| `python -m jobnoti discover-apply discover.json [...]` | write the verified boards into the CSV (Status `Confirmed`) and regenerate `companies.yaml` |
 | `python -m jobnoti gen-companies` | rebuild `companies.yaml` from the CSV (overwrites hand edits) |
 
-All of them except `gen-companies` can be started from **Actions → Job alerts → Run workflow**.
+All of them except `gen-companies` and `discover-apply` can be started from **Actions → Job alerts →
+Run workflow** (extra flags go in the `args` box; `check` and `discover` upload their reports as an
+artifact). Most careers sites are only reachable from an open network, so run `discover` there.
 Locally: `pip install -r requirements.txt` (Python 3.12), and set `DISCORD_WEBHOOK_URL` for `run`
 (`delivery: discord`) or `GOOGLE_SERVICE_ACCOUNT_JSON` and `JOB_SHEET_ID` (`delivery: sheet`).
 
@@ -351,6 +413,12 @@ and never marks a board; if Workday blocks one, the rest are skipped for that ru
 | successfactors | 19 | `https://{host}/sitemap.xml` (Google Jobs RSS) | job page `datePosted` if the feed has none |
 | taleo | 10 | `/careersection/rest/jobboard/searchjobs` | `jobdetail.ftl` |
 | dayforce, comeet, oraclecloud, bamboohr, recruitee, breezy, cornerstone | 1–4 each | ported from open-jobs | where needed |
+| amazon | 1 | `amazon.jobs/en/search.json?sort=recent`, 100 per page, newest first | not needed |
+| apple | 1 | `jobs.apple.com/api/v1/search` (CSRF token first), newest first | `/api/v1/jobDetails/{id}` |
+| google | 1 | careers results page data (`ds:1`), `sort_by=date` | job page |
+| radancy (TalentBrew) | own hosts | `https://{host}/search-jobs/results`, 100 per page | job page JSON-LD |
+| avature | own hosts | `https://{host}/{portal}/SearchJobs`, 50 per page (portal found from the site's links) | job page |
+| usajobs | 9 agencies | `data.usajobs.gov/api/search` (needs a free key: `USAJOBS_API_KEY` + `USAJOBS_EMAIL` secrets; without one these boards read as empty) | not needed |
 
 Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) and
 [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator), taking the cheaper
@@ -365,10 +433,21 @@ Everything here costs nothing. What decides the setup is Workday: its Cloudflare
 runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and
 whether it does for you shows on the first real run.
 
+**Current setup (December 2026): GitHub's runners, and Workday blocks them.** The workflow runs on
+GitHub-hosted runners for now. A `check` on a GitHub runner on Dec 9, 2026 confirmed what
+job-board-aggregator reported: Workday's Cloudflare answered **394 of the 430 Workday boards** with a
+bot challenge (HTTP 429), among them Capital One, Booz Allen, Leidos, CACI, Northrop, RTX, GDIT, Cisco
+and Nvidia. Every other platform read normally (475 boards, ~170,000 postings). The run copes (after 5
+blocked boards in a row the rest of Workday is skipped for that run, so it costs almost nothing), but
+**Workday jobs only arrive once the runs move to a machine at home** with option 2. A Mac left on
+24/7 works the same as a home-lab server: Settings → Actions → Runners → New self-hosted runner →
+macOS, add the label `job-noti`, `./svc.sh install && ./svc.sh start`, Python 3.10+ (python.org or
+Homebrew), and in System Settings → Energy turn on "Prevent automatic sleeping"; then set the
+`RUNNER_LABEL` variable to `job-noti`. Nothing else changes.
+
 **1. Public repository + GitHub-hosted runners.** Public repositories get unlimited free Actions
-minutes, so hourly runs with Workday quick checks (`cron: "17 * * * *"` in the workflow,
-`quick_check: [workday]`, and `platforms: [workday, eightfold, workable]` under `twice_daily`) cost
-nothing. If
+minutes, so hourly runs cost nothing: set `RUNNER_LABEL` = `ubuntu-latest` (the hourly cron then
+runs on GitHub's runners) and `quick_check_on_github_hosted: true` for hourly Workday first pages. If
 Workday blocks the runner, the run notices: after 5 Workday boards in a row answer with a bot
 challenge, its other boards are skipped for that run (`blocked_platform_limit`), so a block costs
 about 5 requests per run instead of 430, and every other platform carries on as usual. The run log
@@ -377,17 +456,23 @@ daily health alert says so. Then switch to option 2. Trade-off: `profiles.yaml` 
 branch (which companies and postings you follow) are public; the webhook URL and user ids are not,
 they are secrets.
 
-**2. Self-hosted runner: free, and the fix when Workday blocks GitHub.** The same workflow runs on a
-computer of yours that stays on (a desktop, an old laptop, a Raspberry Pi), from your home address,
-which Workday does not block, and its minutes are free on public and private repositories alike.
+**2. Self-hosted runner (e.g. a home lab): free, unlimited, and the fix when Workday blocks GitHub.**
+The same workflow runs on a machine of yours that stays on (a home-lab server, a mini PC, a Raspberry
+Pi), from your home address (which Workday does not block), every hour, with no minute limit.
 
-1. **Settings → Actions → Runners → New self-hosted runner**, pick the machine's OS and run the
-   commands shown there; then install it as a service so it survives reboots (Linux/macOS:
-   `sudo ./svc.sh install && sudo ./svc.sh start`).
-2. Make Python 3.12 available on it (`actions/setup-python` installs it on most Linux/macOS/Windows
-   machines; otherwise install it yourself).
-3. Add the repository variable **Settings → Secrets and variables → Actions → Variables**
-   `RUNNER_LABEL` = `self-hosted`. Delete the variable to go back to GitHub's runners.
+1. **Settings → Actions → Runners → New self-hosted runner**: pick Linux, run the commands shown
+   there on the machine, and when `config.sh` asks for labels add `job-noti`. Install it as a service
+   so it survives reboots: `sudo ./svc.sh install && sudo ./svc.sh start`.
+2. Python 3.10+ with venv on the machine (Debian/Ubuntu: `sudo apt install python3 python3-venv`).
+   The workflow keeps a virtualenv in `~/.job-noti`, rebuilt only when `requirements.txt` changes.
+3. **Settings → Secrets and variables → Actions → Variables**: `RUNNER_LABEL` = `job-noti`. From the
+   next hour the hourly cron runs there and the GitHub-hosted crons are skipped (costing nothing);
+   delete the variable to go back to GitHub's runners.
+4. Move the Claude rating task to the self-hosted schedule in `docs/rating-prompt.md`.
+
+Hourly runs read the fast platforms (Greenhouse, Lever, Ashby, …) every hour, Workday's first pages
+every hour, every Workday/Eightfold/Workable board in full at 1 PM and 8 PM, and send the digests at
+`digest_times`.
 
 While the machine is off, runs wait for it (and are dropped after a day); the next run catches up,
 since each read reports everything since the previous one. The workflow only runs on its schedule
@@ -395,10 +480,11 @@ and when you start it, never on pull requests, so strangers cannot run code on y
 it; on a public repository still keep *Settings → Actions → General* requiring approval before fork
 pull request workflows run for outside contributors (the strictest option), or make the repository private.
 
-**3. Private repository + GitHub-hosted runners: the current setup.** Keeps your profiles private;
-the Free plan includes 2,000 Actions minutes a month (each job rounded up to the minute; check your
-plan). So every platform is read only at 1 PM and 8 PM Eastern (`schedules.twice_daily.platforms:
-["*"]`, no quick checks) and the workflow fires only around those times:
+**3. Private repository + GitHub-hosted runners: the default without `RUNNER_LABEL`.** Keeps your
+profiles private; the Free plan includes 2,000 Actions minutes a month (each job rounded up to the
+minute; check your plan). So the workflow reads only around 1 PM and 8 PM Eastern (every board is
+due then: the fast platforms because they are read each run, Workday/Eightfold/Workable by
+`schedules.twice_daily`; no quick checks, `quick_check_on_github_hosted: false`):
 
 | Job | Runs a day | Minutes each | Per day |
 |---|---|---|---|
@@ -408,10 +494,10 @@ plan). So every platform is read only at 1 PM and 8 PM Eastern (`schedules.twice
 
 About **45-55 minutes a day, ~1,400-1,650 a month** (estimate; **Settings → Billing** shows the real
 figure). If it runs close to 2,000, set `workday_deep_reads_per_run: 50` first. A read that runs out
-of time (`run_budget_minutes`) leaves the rest due for the run an hour later. If Workday blocks
+of time (`run_budget_minutes`) leaves the rest due for the next read. If Workday blocks
 GitHub's runners, the cutoff of option 1 applies (cheap), but Workday jobs then only come back with
-option 2. Going back to hourly reads (`cron: "17 * * * *"`, `quick_check: [workday]`) costs about
-4,000-5,000 minutes a month. (Private + option 2 has no minute limit.)
+option 2. Hourly reads on GitHub's runners (`RUNNER_LABEL` = `ubuntu-latest`) would
+cost about 4,000-5,000 minutes a month. (Private + option 2 has no minute limit.)
 
 **4. No GitHub Actions: a scheduled job on your own machine.** The program runs anywhere with Python
 3.12; the state then stays in `state/state.json` on that machine instead of the `state` branch.
@@ -431,7 +517,7 @@ Pull the repository now and then for updates. On Windows, Task Scheduler does th
 
 ## Known limitations
 
-- **Workday may block GitHub's runners**: see *Running it for free*. Blocked boards are reported as
+- **Workday blocks GitHub's runners** (394 of 430 boards on Dec 9, 2026): see *Running it for free*. Blocked boards are reported as
   `blocked`, never as closed jobs.
 - **Workday paging stops early:** after 3 consecutive pages (60 postings) all older than 15 days, or
   1 page all already seen (`workday_known_stop_pages`). Its order is newest-first but not strictly (7
@@ -446,8 +532,8 @@ Pull the repository now and then for updates. On Windows, Task Scheduler does th
 - Non-USD pay is shown but never passes `min_salary` (no exchange rates are guessed).
 - GitHub may delay scheduled runs, and disables schedules in public repos after 60 days without
   repository activity (re-enable in the Actions tab).
-- **Actions minutes on a private repository**: about 4,000-5,000 a month as configured, over the
-  Free plan's 2,000; see *Running it for free*, option 3.
+- **Actions minutes on a private repository**: ~1,400-1,650 a month on GitHub's runners as
+  configured (the `Stats` tab and `stats` command track it); none on a self-hosted runner.
 
 ## Tests
 

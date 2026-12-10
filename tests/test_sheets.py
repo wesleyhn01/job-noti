@@ -38,6 +38,7 @@ class FakeSheetsSession:
         self.fail: list[tuple[int, dict]] = []
         self.fail_append: list[tuple[int, dict]] = []
         self.headers_seen: list[dict] = []
+        self.formats: list[dict] = []
 
     def _range(self, rng):
         tab, _, a1 = unquote(rng).partition("!")
@@ -59,9 +60,18 @@ class FakeSheetsSession:
             status, body = (self.fail or self.fail_append).pop(0)
             return make_response(url, status, body)
         if path == "" and method == "GET":
-            return make_response(url, 200, {"sheets": [{"properties": {"title": t}} for t in self.tabs]})
+            return make_response(url, 200, {"sheets": [{"properties": {"title": t, "sheetId": 100 + i}}
+                                                       for i, t in enumerate(self.tabs)]})
         if path == ":batchUpdate":
             for req in json["requests"]:
+                if "repeatCell" in req:
+                    self.formats.append(req["repeatCell"])
+                    continue
+                if "deleteDimension" in req:
+                    rg = req["deleteDimension"]["range"]
+                    tab = list(self.tabs)[rg["sheetId"] - 100]
+                    del self.tabs[tab][rg["startIndex"]:rg["endIndex"]]
+                    continue
                 self.tabs[req["addSheet"]["properties"]["title"]] = []
             return make_response(url, 200, {})
         if path == "/values:batchUpdate":
@@ -205,6 +215,12 @@ class SheetSinkTest(unittest.TestCase):
         self.assertEqual(done, ["created tab Settings", "wrote headers of Resumes", "wrote headers of Settings"])
         self.assertEqual(s.tabs["Resumes"], [RESUMES_HEADERS])
         self.assertEqual(s.tabs[JOBS_TAB], [JOBS_HEADERS, ["k"]])
+        s.tabs["Resumes"] = [["name", "discord_user_id", "resume_url", "active", "my notes"], ["Alex", "1", "u", "TRUE", "x"]]
+        done = client(s).ensure_tabs(TABS)
+        self.assertEqual(done, ["added column(s) profiles, preferences, discord_thread_id, summary, summary_updated to Resumes"])
+        self.assertEqual(s.tabs["Resumes"][0][:5], ["name", "discord_user_id", "resume_url", "active", "my notes"])
+        self.assertEqual(s.tabs["Resumes"][0][5:], ["profiles", "preferences", "discord_thread_id", "summary", "summary_updated"])
+        self.assertEqual(s.tabs["Resumes"][1], ["Alex", "1", "u", "TRUE", "x"])
 
     def test_old_outbox_entries_still_load(self):
         d = note(1).to_dict()
@@ -280,14 +296,20 @@ class FakeWebhook:
         self.fail_at = fail_at
         self.refuse_buttons = refuse_buttons
         self.buttons = True
+        self.targets = []
+        self.deleted_threads = set()
 
-    def send_payload(self, body):
+    def send_payload(self, body, thread_id=None, thread_name=None):
         if self.fail_at is not None and len(self.messages) == self.fail_at:
             self.fail_at = None
             raise NotifyError("HTTP 500")
         if self.refuse_buttons and body.get("components"):
             raise NotifyError("HTTP 400: bad components", permanent=True)
+        if thread_id in self.deleted_threads:
+            raise NotifyError("HTTP 404: Unknown Channel", code=10003)
         self.messages.append(body)
+        self.targets.append(("new", thread_name) if thread_name else ("thread", thread_id) if thread_id else ("channel",))
+        return {"id": "m1", "channel_id": f"70{len(self.messages)}" if thread_name else "500"}
 
 
 NOW_S = "2026-12-01T20:00:00Z"
@@ -356,7 +378,7 @@ class NotifyRatingsTest(unittest.TestCase):
         self.assertEqual(len(m["embeds"]), 4)
         self.assertEqual([b["label"] for b in m["components"][0]["components"]],
                          ["Apply · Job 1", "Apply · Job 5", "Apply · Job 7"])
-        self.assertEqual(stats, {"people": 1, "messages": 1, "jobs": 10, "failed": 0})
+        self.assertEqual(stats, {"people": 1, "messages": 1, "jobs": 10, "failed": 0, "sent": {"Alex": 10}})
         self.assertTrue(all(v.startswith("Alex 2026-") for v in self.notified(s).values()))
         hook, stats = self.run_it(s)  # re-run: nothing twice
         self.assertEqual((hook.messages, stats["jobs"]), ([], 0))
@@ -464,6 +486,143 @@ class NotifyRatingsTest(unittest.TestCase):
         self.assertEqual((hook.messages, stats["people"]), ([], 0))
 
 
+def thread_cell(s, person_row=1):
+    headers = s.tabs["Resumes"][0]
+    r = s.tabs["Resumes"][person_row]
+    i = headers.index("discord_thread_id")
+    return r[i] if i < len(r) else ""
+
+
+class ThreadsTest(unittest.TestCase):
+    """discord_threads: each person's own forum post; DISCORD_PERSON_WEBHOOKS: their own channel."""
+
+    def run_it(self, s, hook, cfg=None, person_hooks=None):
+        cfg = {**CFG, "discord_threads": True, **(cfg or {})}
+        return notify_ratings(client(s), hook, cfg, now=dates.to_datetime(NOW_S), log=lambda m: None,
+                              person_hooks=person_hooks)
+
+    def test_thread_opened_once_and_reused(self):
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80")], "Resumes": [RESUMES_HEADERS, RESUMES[1]]})
+        hook = FakeWebhook()
+        self.run_it(s, hook)
+        self.assertEqual(hook.targets, [("new", "Alex · new jobs")])
+        self.assertEqual(thread_cell(s), "701")                            # thread id saved
+        s.tabs[JOBS_TAB].append(row(2, "Alex 70"))
+        self.run_it(s, hook)
+        self.assertEqual(hook.targets[-1], ("thread", "701"))
+        self.assertIn("<@111111111111111111>", hook.messages[-1]["content"])  # still pinged in the thread
+
+    def test_deleted_thread_is_reopened(self):
+        alex = list(RESUMES[1]) + [""] * (len(RESUMES_HEADERS) - len(RESUMES[1]))
+        alex[RESUMES_HEADERS.index("discord_thread_id")] = "555"
+        resumes = [RESUMES_HEADERS, alex]
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80")], "Resumes": resumes})
+        hook = FakeWebhook()
+        hook.deleted_threads.add("555")
+        stats = self.run_it(s, hook)
+        self.assertEqual((stats["failed"], hook.targets), (0, [("new", "Alex · new jobs")]))
+        self.assertEqual(thread_cell(s), "701")
+
+    def test_own_webhook_wins_and_never_opens_a_thread(self):
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80; Jordan 75", profiles="Virginia SWE")],
+                               "Resumes": RESUMES})
+        main, alex = FakeWebhook(), FakeWebhook()
+        self.run_it(s, main, person_hooks={"alex": alex})
+        self.assertEqual(alex.targets, [("channel",)])
+        self.assertEqual(main.targets, [("new", "Jordan · new jobs")])
+
+    def test_header_added_to_an_older_resumes_tab(self):
+        old = ["name", "discord_user_id", "profiles", "resume_url", "active"]
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80")], "Resumes": [old, RESUMES[1]]})
+        self.run_it(s, FakeWebhook())
+        self.assertEqual(s.tabs["Resumes"][0], old + ["discord_thread_id"])
+        self.assertEqual(s.tabs["Resumes"][1][5], "701")
+
+    def test_shared_channel_when_off(self):
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80")], "Resumes": [RESUMES_HEADERS, RESUMES[1]]})
+        hook = FakeWebhook()
+        self.run_it(s, hook, cfg={"discord_threads": False})
+        self.assertEqual(hook.targets, [("channel",)])
+        self.assertEqual(s.tabs["Resumes"][0], RESUMES_HEADERS)
+
+
+class ForumWebhookTest(unittest.TestCase):
+    """The real DiscordWebhook against a fake Discord: thread params, status thread, deleted thread."""
+
+    URL = "https://discord.com/api/webhooks/123456789012345678/SECRET-token_abc"
+
+    class Session:
+        def __init__(self):
+            self.posts, self.deleted, self.n = [], set(), 0
+
+        def post(self, url, params=None, json=None, timeout=None):
+            self.posts.append((params, json))
+            tid = (params or {}).get("thread_id")
+            if tid in self.deleted:
+                return make_response(url, 404, {"message": "Unknown Channel", "code": 10003})
+            if not tid and "thread_name" not in json:
+                return make_response(url, 400, {"message": "Webhooks posted to forum channels must have a thread_name or thread_id", "code": 220001})
+            self.n += 1
+            return make_response(url, 200, {"id": f"m{self.n}", "channel_id": tid or f"90{self.n}"})
+
+    def test_status_thread(self):
+        from jobnoti.notify import DiscordWebhook
+        sess = self.Session()
+        hook = DiscordWebhook(self.URL, session=sess, sleep=lambda s: None, default_thread="job-noti status")
+        hook.send_payload({"content": "a"})
+        self.assertEqual((sess.posts[0][1]["thread_name"], hook.default_thread_id), ("job-noti status", "901"))
+        hook.send_payload({"content": "b"})
+        self.assertEqual(sess.posts[1][0]["thread_id"], "901")
+        sess.deleted.add("901")
+        hook.send_payload({"content": "c"})
+        self.assertEqual(hook.default_thread_id, "903")
+
+    def test_forum_without_threads_explains(self):
+        from jobnoti.notify import DiscordWebhook
+        hook = DiscordWebhook(self.URL, session=self.Session(), sleep=lambda s: None)
+        with self.assertRaises(NotifyError) as e:
+            hook.send_payload({"content": "a"})
+        self.assertIn("discord_threads: true", str(e.exception))
+        self.assertNotIn("SECRET", str(e.exception))
+
+
+class DueOnlyDigestTest(unittest.TestCase):
+    """notify-ratings --due-only (hourly runs on your own machine): at the first run after each digest time."""
+
+    def test_digest_slots(self):
+        import tempfile
+        from unittest import mock
+        import jobnoti.__main__ as cli
+        s = FakeSheetsSession({JOBS_TAB: [JOBS_HEADERS, row(1, "Alex 80")], "Resumes": [RESUMES_HEADERS, RESUMES[1]]})
+        hook = FakeWebhook()
+        hook.default_thread_id = None
+        state_path = tempfile.mktemp(suffix=".json")
+
+        def at(t):
+            with mock.patch.object(cli.SheetClient, "from_env", return_value=client(s)), \
+                 mock.patch.object(cli, "_webhook", return_value=hook), \
+                 mock.patch.object(cli.dates, "utcnow", return_value=dates.to_datetime(t)):
+                return cli.main(["notify-ratings", "--due-only", "--state", state_path])
+
+        self.assertEqual(at("2026-12-01T14:17:00Z"), 0)    # 9:17 AM ET: first digest
+        self.assertEqual(len(hook.messages), 1)
+        s.tabs[JOBS_TAB].append(row(2, "Alex 75"))
+        at("2026-12-01T15:17:00Z")                          # 10:17: not due
+        at("2026-12-01T16:17:00Z")                          # 11:17: not due
+        self.assertEqual(len(hook.messages), 1)
+        at("2026-12-01T17:17:00Z")                          # 12:17: the noon digest
+        self.assertEqual(len(hook.messages), 2)
+        self.assertIn("Job 2", json.dumps(hook.messages[1]))
+        s.tabs[JOBS_TAB].append(row(3, "Alex 75"))
+        hook.fail_at = len(hook.messages)                    # 3 PM digest fails...
+        self.assertEqual(at("2026-12-01T20:17:00Z"), 1)
+        at("2026-12-01T21:17:00Z")                          # ...and is retried at 4:17
+        self.assertEqual(len(hook.messages), 3)
+        at("2026-12-02T03:17:00Z")                          # 10:17 PM: after the 9 PM digest, nothing new
+        at("2026-12-02T07:17:00Z")                          # 2:17 AM: nothing due overnight
+        self.assertEqual(len(hook.messages), 3)
+
+
 class DiscordPayloadOverrideTest(unittest.TestCase):
     def test_content_and_mentions_override(self):
         from jobnoti.notify import batch_payload
@@ -475,3 +634,29 @@ class DiscordPayloadOverrideTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscordIdTest(unittest.TestCase):
+    def people(self, uid):
+        from jobnoti.ratings import read_people
+        s = FakeSheetsSession({"Resumes": [RESUMES_HEADERS, ["Alex", uid, "", "", "TRUE"]]})
+        logs = []
+        return read_people(client(s), log=logs.append), logs
+
+    def test_whole_id_kept(self):
+        people, _ = self.people("123456789012345678")
+        self.assertEqual(people[0].user_id, "123456789012345678")
+
+    def test_mangled_ids_rejected(self):
+        for bad in ("1.23457E+17", "123456789012345000.0", "12345", "1,234,567,890,123,456,780"):
+            people, logs = self.people(bad)
+            self.assertEqual(people, [], bad)
+            self.assertIn("Plain text", logs[-1])
+
+    def test_setup_formats_id_columns_as_text(self):
+        s = FakeSheetsSession({"Resumes": [RESUMES_HEADERS]})
+        done = client(s).text_columns("Resumes", ["discord_user_id", "discord_thread_id"])
+        self.assertEqual(done, ["discord_user_id", "discord_thread_id"])
+        cols = [(f["range"]["sheetId"], f["range"]["startColumnIndex"], f["range"]["startRowIndex"]) for f in s.formats]
+        self.assertEqual(cols, [(100, 1, 1), (100, 6, 1)])
+        self.assertEqual(s.formats[0]["cell"]["userEnteredFormat"]["numberFormat"]["type"], "TEXT")

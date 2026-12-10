@@ -29,6 +29,7 @@ from .ats import make_fetchers
 from .config import Board, mentions_for
 from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
+from .levels import level_of
 from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http
 from .models import Fetcher, Job, Listing
 from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, PLATFORM_NAMES, Notification, NotifyError, pack
@@ -614,7 +615,7 @@ class Runner:
     def _screen(self, b: Board, j: Job) -> Candidate | None:
         """Listing-stage checks for one new posting: a Candidate if some profile may want it."""
         cats = self.titles.categories_of(j.title)
-        if not cats:
+        if not cats and not self._title_words(j.title):
             return None
         j.workplace = j.workplace or detect_workplace(j.title, j.location)
         wanted = self._match(b, j, cats, final=False)
@@ -628,6 +629,15 @@ class Runner:
         rec = self.state.record_job(key, self.now, title=j.title, company=b.company, location=j.location, url=j.url)
         return Candidate(b, j, key, rec["first_seen"], wanted=[p.name for p in wanted])
 
+    def _title_words(self, title: str) -> bool:
+        """A profile's own title words (profiles.yaml `titles`) match a title outside every category.
+        The global config.yaml title_exclude still applies."""
+        if not any(p.title_words for p in self.profiles):
+            return False
+        if self.titles.excluded(title):
+            return False
+        return any(rx.search(title or "") for p in self.profiles for rx in p.title_words)
+
     def _posting_error(self, key: str, stage: str, e: Exception) -> None:
         self.report.posting_errors += 1
         self.log(f"  {key}: skipped, {stage} failed with {type(e).__name__}: {str(e)[:150]}")
@@ -637,7 +647,8 @@ class Runner:
         """Profiles that want the posting. Each rejection is counted once per posting (for `preview`'s
         "filtered out by"): at the listing stage, or at the final stage for profiles that passed it."""
         post = Posting(company=b.company, sector=b.sector, subsector=b.subsector, title=j.title, categories=set(cats),
-                       places=split_places(j.location), workplace=j.workplace, salary=salary, reqs=reqs, final=final)
+                       places=split_places(j.location), workplace=j.workplace, salary=salary, reqs=reqs, final=final,
+                       level=level_of(j.title, reqs.min_years if reqs else None))
         matched = []
         for p in self.profiles:
             reason = p.reject(post)
@@ -660,7 +671,7 @@ class Runner:
     def _finalize(self, c: Candidate, batch_keys: set[str]) -> Notification | None:
         j, st = c.job, self.state
         cats = self.titles.categories_of(j.title)  # the detail page can carry a better title (iCIMS)
-        if not cats:
+        if not cats and not self._title_words(j.title):
             st.record_job(c.key, self.now, status="title_mismatch", title=j.title)
             return None
         text = html_to_text(j.description_html)

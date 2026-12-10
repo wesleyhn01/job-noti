@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .gazetteer import AMBIGUOUS_ABROAD, US_CITIES, US_COUNTIES, WORLD_CITIES
+
 STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
     "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia", "FL": "Florida", "GA": "Georgia",
@@ -70,6 +72,7 @@ class Place:
     us: bool | None = None  # True / False / unknown
     remote: bool = False
     hybrid: bool = False
+    _ambiguous: bool = False  # a city name shared with a well-known city abroad
 
 
 def parse_place(text: str) -> Place:
@@ -100,6 +103,8 @@ def parse_place(text: str) -> Place:
             name = m.group(1).lower()
             if name == "washington" and re.search(r"washington,?\s*(d\.?c\.?|district)", t, re.I):
                 p.states.add("DC")
+            elif name == "washington" and _clean(t) == "washington":
+                p.states.update({"DC", "WA"})  # bare "Washington": the city or the state
             else:
                 p.states.add(NAME_TO_CODE[name])
         if not p.states and not (len(parts) >= 2 and p.us is False):
@@ -108,9 +113,57 @@ def parse_place(text: str) -> Place:
         if re.search(r"\bwashington,?\s*d\.?c\.?(?!\w)", t, re.I):
             p.states.add("DC")
             p.states.discard("WA")
-        if p.states or US_WORDS.search(t):
+        # "Richmond VA", "VA-Springfield", "Springfield-VA": a code not set off by a comma
+        if not p.states:
+            m = (re.match(r"^\s*([A-Z]{2})\s*[-–]\s*[A-Za-z]", t) or re.search(r"[A-Za-z.]\s*[-–]\s*([A-Z]{2})\s*$", t)
+                 or re.search(r"[a-z.]\s+([A-Z]{2})\s*(?:\d{5})?\s*$", parts[0] if len(parts) == 1 else ""))
+            if m and _abroad_name(t[:m.start(1)] + t[m.end(1):]):
+                p.us = False  # "Bengaluru IN"
+            elif m and m.group(1) in STATES:
+                p.states.add(m.group(1))
+        if not p.states:
+            _gazetteer(p, parts)
+        if p.us is None and ((p.states and not p._ambiguous) or US_WORDS.search(t)):
             p.us = True
     return p
+
+
+_NOISE_RE = re.compile(r"\([^)]*\)|\b(remote|hybrid|on[- ]?site|in[- ]office|office|hq|headquarters|campus|metro(politan)?"
+                       r"|area|greater|region|downtown|virtual|work from home|wfh|flexible|location|based)\b|[-–/|:]", re.I)
+
+
+def _clean(name: str) -> str:
+    return re.sub(r"\s+", " ", _NOISE_RE.sub(" ", name)).strip(" .").lower()
+
+
+def _abroad_name(text: str) -> bool:
+    n = _clean(text)
+    return n in WORLD_CITIES and n not in US_CITIES
+
+
+def _gazetteer(p: Place, parts: list[str]) -> None:
+    """A place with no state: look its city or county up ("Arlington", "Fairfax County", "Bengaluru")."""
+    names = [_clean(parts[0])] if parts else []
+    if len(parts) >= 2:
+        names.append(_clean(", ".join(parts[:2])))  # "Cambridge, UK"
+    for n in names:
+        if not n:
+            continue
+        county = re.fullmatch(r"(.+?) county", n)
+        if county and county.group(1) in US_COUNTIES:
+            p.states.update(US_COUNTIES[county.group(1)])
+            p.us = p.us if p.us is not None else True
+            return
+        if n in US_CITIES and n not in WORLD_CITIES:
+            p.states.update(US_CITIES[n])
+            if n in AMBIGUOUS_ABROAD and p.us is None and not US_WORDS.search(p.text):
+                p.us = None  # "Vienna": VA for a VA profile, but not proof of a US job
+                p._ambiguous = True
+            return
+        if n in WORLD_CITIES:
+            if p.us is None:
+                p.us = False
+            return
 
 
 def split_places(location: str | None) -> list[Place]:

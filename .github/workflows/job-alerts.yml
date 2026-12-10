@@ -9,10 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "preview = what profiles match now · test-webhook = one sample alert · check = test every board · setup-sheet = create the sheet's tabs"
+        description: "preview = what profiles match now · test-webhook = one sample alert · check = test every board · setup-sheet = create the sheet's tabs · discover = look for new boards"
         type: choice
-        options: [preview, test-webhook, check, setup-sheet]
+        options: [preview, test-webhook, check, setup-sheet, discover]
         default: preview
+      args:
+        description: "Extra arguments for check / discover (e.g. --only 'workday/*' or --shard 1/4)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -20,18 +24,55 @@ permissions:
 jobs:
   tools:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: ${{ github.event.inputs.command == 'discover' && 80 || 55 }}
     env:
       COMMAND: ${{ github.event.inputs.command }}
+      EXTRA_ARGS: ${{ github.event.inputs.args || '' }}
+      # Optional: free key from developer.usajobs.gov turns on the federal-agency boards (usajobs/...).
+      USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+      USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
     steps:
+      - name: Note the start time and runner (for the Stats tab)
+        run: |
+          echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          echo "JOBNOTI_RUNNER=${{ runner.environment }}" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -r requirements.txt
+      - if: runner.environment == 'github-hosted'
+        run: pip install -r requirements.txt
+
+      # Your own machine: a virtualenv in ~/.job-noti, rebuilt only when requirements.txt or the Python
+      # version changes (a few seconds per run instead of a fresh install).
+      - name: Python on the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          py=""
+          for c in python3.12 /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 python3.13 \
+                   /opt/homebrew/bin/python3.13 /usr/local/bin/python3.13 python3; do
+            if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+              py=$(command -v "$c"); break
+            fi
+          done
+          if [ -z "$py" ]; then echo "::error::No Python 3.10+ on this machine (e.g. apt install python3 python3-venv)"; exit 1; fi
+          sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; }
+          venv="$HOME/.job-noti/venv"
+          want=$( { "$py" -V; cat requirements.txt; } | sha | cut -d' ' -f1)
+          if [ "$(cat "$venv/.requirements-hash" 2>/dev/null)" != "$want" ]; then
+            rm -rf "$venv"
+            "$py" -m venv "$venv"
+            "$venv/bin/pip" install -q --upgrade pip
+            "$venv/bin/pip" install -q -r requirements.txt
+            echo "$want" > "$venv/.requirements-hash"
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
+          "$venv/bin/python" -V
 
       - name: Validate config.yaml, profiles.yaml, companies.yaml
         run: python -m jobnoti validate
@@ -47,14 +88,22 @@ jobs:
             preview)      python -m jobnoti preview --limit 10 ;;
             test-webhook) python -m jobnoti test-webhook ;;
             setup-sheet)  python -m jobnoti setup-sheet ;;
-            check)        python -m jobnoti check --report check-report.txt --json check-report.json
-                          { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
+            check)   eval "set -- $EXTRA_ARGS"
+                     python -m jobnoti check --report check-report.txt --json check-report.json --titles check-titles.tsv "$@"
+                     { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
+            discover) eval "set -- $EXTRA_ARGS"
+                     python -m jobnoti discover --out discover.json --minutes 70 "$@" | tee discover.log
+                     { echo '```'; tail -6 discover.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac
 
-      - name: Upload check report
-        if: always() && env.COMMAND == 'check'
+      - name: Upload check / discover report
+        if: always() && (env.COMMAND == 'check' || env.COMMAND == 'discover')
         uses: actions/upload-artifact@v4
         with:
-          name: check-report
-          path: check-report.*
+          name: ${{ env.COMMAND }}-report-${{ github.run_id }}
+          path: |
+            check-report.*
+            check-titles.tsv
+            discover.json
+            discover.log
           if-no-files-found: ignore
