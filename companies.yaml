@@ -3,7 +3,7 @@
 # "companies.yaml entry" is filled and Status is "Live (jobs on Nov 29)" or "Confirmed").
 #
 # Each entry: company (shown in alerts) and board (ats/board-id). Add `enabled: false` to pause one.
-# 1043 boards.
+# 1027 boards.
 
 Technology:
   Big Tech & Internet:
@@ -53,8 +53,6 @@ Technology:
       board: workday/salesforce.wd12.myworkdayjobs.com
     - company: Snap
       board: workday/snapchat.wd1.myworkdayjobs.com
-    - company: Spotify
-      board: lever/spotify
     - company: Uber
       board: oraclecloud/iaziqy.fa.ocs.oraclecloud.com
   Cloud, Data & AI:
@@ -88,8 +86,6 @@ Technology:
       board: greenhouse/coreweave
     - company: Crusoe
       board: ashby/crusoe
-    - company: Cursor
-      board: ashby/cursor
     - company: Databricks
       board: greenhouse/databricks
     - company: Datadog
@@ -186,8 +182,6 @@ Technology:
       board: greenhouse/vercel
     - company: Writer
       board: ashby/writer
-    - company: xAI
-      board: greenhouse/xai
   Consumer Internet & Marketplaces:
     - company: Calm
       board: greenhouse/calm
@@ -354,8 +348,6 @@ Technology:
       board: smartrecruiters/ServiceNow
     - company: ServiceTitan
       board: workday/servicetitan.wd1.myworkdayjobs.com
-    - company: Shopify
-      board: smartrecruiters/Shopify
     - company: Smartsheet
       board: greenhouse/smartsheet
     - company: Squarespace
@@ -461,8 +453,6 @@ Technology:
       board: eightfold/qualcomm
     - company: Samsung Semiconductor
       board: greenhouse/samsungsemiconductor
-    - company: Sandisk
-      board: smartrecruiters/Sandisk
     - company: SiFive
       board: workday/sifive.wd1.myworkdayjobs.com
     - company: SK hynix America
@@ -499,8 +489,6 @@ Cybersecurity:
   Security Vendors:
     - company: 1Password
       board: ashby/1password
-    - company: Abnormal Security
-      board: greenhouse/abnormalsecurity
     - company: Axonius
       board: greenhouse/axonius
     - company: Bugcrowd
@@ -510,11 +498,9 @@ Cybersecurity:
     - company: Claroty
       board: comeet/Claroty
     - company: Cribl
-      board: greenhouse/cribl
+      board: ashby/cribl
     - company: CrowdStrike
       board: workday/crowdstrike.wd5.myworkdayjobs.com
-    - company: CyberArk
-      board: smartrecruiters/Cyberark1
     - company: Cyera
       board: comeet/cyera
     - company: Darktrace
@@ -548,7 +534,7 @@ Cybersecurity:
     - company: Snyk
       board: workday/snyk.wd103.myworkdayjobs.com
     - company: Sophos
-      board: lever/sophos
+      board: ashby/sophos
     - company: Tanium
       board: greenhouse/tanium
     - company: Tenable
@@ -609,8 +595,6 @@ Financial Services:
     - company: Wellington Management
       board: workday/wellington.wd5.myworkdayjobs.com
   Banks & Card Issuers:
-    - company: Ally Financial
-      board: workable/ally
     - company: America First CU
       board: icims/careers-americafirst
     - company: Associated Bank
@@ -669,8 +653,6 @@ Financial Services:
       board: workday/mizuho.wd1.myworkdayjobs.com
     - company: Mountain America CU
       board: workday/macu.wd5.myworkdayjobs.com
-    - company: MUFG
-      board: dayforce/mufg
     - company: Navy Federal Credit Union
       board: oraclecloud/fa-etbx-saasfaprod1.fa.ocs.oraclecloud.com
     - company: Old National Bank
@@ -915,8 +897,6 @@ Financial Services:
       board: greenhouse/affirm
     - company: Alpaca
       board: greenhouse/alpaca
-    - company: AvidXchange
-      board: dayforce/avidxchange
     - company: Better.com
       board: ashby/better-mortgage
     - company: Betterment
@@ -989,8 +969,6 @@ Financial Services:
       board: ashby/ramp
     - company: Remitly
       board: workday/remitly.wd5.myworkdayjobs.com
-    - company: Revolut
-      board: workable/revolut
     - company: Rocket Companies
       board: workday/rocket.wd5.myworkdayjobs.com
     - company: Sezzle
@@ -1123,7 +1101,7 @@ Consulting & IT Services:
     - company: Teleperformance
       board: icims/careers-teleperformance
     - company: Thoughtworks
-      board: greenhouse/thoughtworks
+      board: ashby/thoughtworks
     - company: TTEC
       board: taleo/ttec
     - company: Unisys
@@ -1201,7 +1179,7 @@ Aerospace & Defense:
       board: workday/woodward.wd5.myworkdayjobs.com
   Defense Tech:
     - company: Allen Control Systems
-      board: greenhouse/allencontrolsystems
+      board: ashby/allen-control-systems
     - company: Anduril
       board: greenhouse/andurilindustries
     - company: Applied Intuition
@@ -1224,8 +1202,6 @@ Aerospace & Defense:
       board: lever/hermeus
     - company: Mach Industries
       board: greenhouse/machindustries
-    - company: Merlin Labs
-      board: lever/merlinlabs
     - company: Neros
       board: greenhouse/nerostechnologies
     - company: Palantir Technologies
@@ -1242,8 +1218,6 @@ Aerospace & Defense:
       board: ashby/saronic
     - company: Second Front Systems
       board: ashby/Second-Front-Systems
-    - company: Shield AI
-      board: lever/shieldai
     - company: Shift5
       board: greenhouse/shift5
     - company: Skydio
@@ -1361,8 +1335,6 @@ Aerospace & Defense:
       board: workday/sierraspace.wd1.myworkdayjobs.com
     - company: SpaceX
       board: greenhouse/spacex
-    - company: Terran Orbital
-      board: workable/terranorbital
     - company: True Anomaly
       board: greenhouse/trueanomalyinc
     - company: Varda
@@ -1513,8 +1485,6 @@ Healthcare:
       board: eightfold/bayer
     - company: Bio-Techne
       board: workday/biotechne.wd5.myworkdayjobs.com
-    - company: Biogen
-      board: smartrecruiters/biogen
     - company: Bristol Myers Squibb
       board: workday/bristolmyerssquibb.wd5.myworkdayjobs.com
     - company: Charles River Laboratories
@@ -2080,8 +2050,6 @@ Retail & Consumer:
       board: successfactors/jobs.sephora.com
     - company: Sheetz
       board: jibe/jobs.sheetz.com
-    - company: Shein
-      board: greenhouse/shein
     - company: Target Corporation
       board: workday/target.wd5.myworkdayjobs.com
     - company: TJX Companies
