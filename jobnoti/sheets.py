@@ -86,10 +86,19 @@ class SheetClient:
 
     @classmethod
     def from_env(cls, environ) -> "SheetClient":
+        """The key comes from GOOGLE_SERVICE_ACCOUNT_JSON (the whole key file's text, as a GitHub secret) or
+        GOOGLE_SERVICE_ACCOUNT_FILE (a path to the key file, e.g. a Docker secret); the text wins."""
         raw = (environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
         sheet_id = (environ.get("JOB_SHEET_ID") or "").strip()
+        path = (environ.get("GOOGLE_SERVICE_ACCOUNT_FILE") or "").strip()
+        if not raw and path:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    raw = f.read().strip()
+            except OSError as e:
+                raise NotifyError(f"GOOGLE_SERVICE_ACCOUNT_FILE cannot be read ({type(e).__name__}: {path})") from None
         if not raw:
-            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON is not set")
+            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON (or GOOGLE_SERVICE_ACCOUNT_FILE) is not set")
         try:
             info = json.loads(raw)
         except ValueError:

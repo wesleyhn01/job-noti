@@ -38,6 +38,11 @@ platform's pay fields when it has them, else from the description.
 
 ## Quick start
 
+> **Runs on a home server now** (Docker on a Debian LXC, so Workday does not block it): setup, releases
+> and day-to-day commands are in [`docs/self-hosting.md`](docs/self-hosting.md). The secrets below go in
+> the server's `.env` instead of GitHub, and the GitHub workflow is manual-only (preview, test-webhook,
+> check, setup-sheet). The steps below are the original GitHub Actions setup.
+
 1. **Discord webhook:** channel **Settings → Integrations → Webhooks → New Webhook → Copy URL**.
    Your user id: **User Settings → Advanced → Developer Mode**, then right-click yourself → **Copy User ID**.
 2. **GitHub secrets** (repo **Settings → Secrets and variables → Actions**): `DISCORD_WEBHOOK_URL`, and
@@ -56,9 +61,9 @@ platform's pay fields when it has them, else from the description.
 With `delivery: sheet` (the current setting), twice a day:
 
 ```
-GitHub Actions  ~1:17 PM / ~8:17 PM ET  read every board → append each new matching posting to the sheet
+Home server     1:05 PM / 8:05 PM ET    read every board → append each new matching posting to the sheet
 Claude task     2:13 PM / 9:13 PM ET    score each new row 0-100 against every resume → write the scores
-GitHub Actions  ~3 PM / ~10 PM ET       per person: ONE Discord message with ALL their new jobs, best first
+Home server     3 PM / 10 PM ET         per person: ONE Discord message with ALL their new jobs, best first
 ```
 
 Discord is where people look; the sheet is the backup and the place the scores live. Every posting
@@ -352,6 +357,9 @@ Fetchers are ported from [open-jobs](https://github.com/elliottdehn/open-jobs) a
 method where they differ.
 
 ## Running it for free
+
+**Current setup: option 4, in Docker on a home server** ([`docs/self-hosting.md`](docs/self-hosting.md)).
+The options below are kept for reference.
 
 Everything here costs nothing. What decides the setup is Workday: its Cloudflare may block GitHub's
 runners (job-board-aggregator reports challenges for most of their requests since 2026-11-16), and

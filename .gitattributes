@@ -1,0 +1,6 @@
+# Files that run inside the Linux container keep LF line endings on every checkout (a CRLF shebang
+# line fails with "not found").
+*.sh        text eol=lf
+docker/*    text eol=lf
+Dockerfile  text eol=lf
+compose.yaml text eol=lf

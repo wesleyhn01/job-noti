@@ -89,24 +89,29 @@ class WildcardTest(unittest.TestCase):
         self.assertEqual(s.schedule_of(Board("x", "lever", "y")), "hourly")
         self.assertEqual(s.schedule_of(Board("x", "ashby", "y", schedule="every_run")), "every_run")
 
-    def test_shipped_config_and_workflow_cron_read_twice_a_day_all_year(self):
-        """The workflow fires at both UTC hours of each ET time; exactly one of each pair reads, in EST and EDT."""
-        import yaml
-        with open(".github/workflows/job-alerts.yml", encoding="utf-8") as f:
-            crons = [c["cron"] for c in yaml.safe_load(f)[True]["schedule"]]
-        minute, hours = crons[0].split()[:2]
-        s = Scheduler(load_config("config.yaml", None))
+    def test_shipped_config_and_crontab_read_twice_a_day_all_year(self):
+        """docker/crontab (in ET) fires after each slot and again an hour later; only the first of each
+        pair reads, in EST and EDT, and the crontab's TZ matches config.yaml."""
+        from datetime import datetime
+        with open("docker/crontab", encoding="utf-8") as f:
+            runs = [ln.split() for ln in f if ln.strip() and not ln.startswith("#")]
+        minute, hours = next(r for r in runs if r[-1] == "run")[:2]
+        with open("Dockerfile", encoding="utf-8") as f:
+            self.assertIn("TZ=America/New_York", f.read())
+        cfg = load_config("config.yaml", None)
+        self.assertEqual(cfg["timezone"], "America/New_York")
+        s = Scheduler(cfg)
         self.assertEqual(s.quick, {"twice_daily": set()})
         for b in (Board("x", "greenhouse", "y"), Board("x", "workday", "y")):
-            for day, offset in (("2026-12-01", 5), ("2026-07-01", 4)):
+            for day in ("2026-12-01", "2026-07-01"):
                 last, read_at = f"{day}T03:00:00Z", []  # read the previous evening
-                runs = sorted(T(f"{day}T{int(h):02d}:{minute}:00Z") + (timedelta(days=1) if int(h) < 12 else timedelta())
-                              for h in hours.split(","))
-                for now in runs:
+                y, m, d = map(int, day.split("-"))
+                for h in sorted(int(h) for h in hours.split(",")):
+                    now = datetime(y, m, d, h, int(minute), tzinfo=ET)
                     if s.is_due(b, last, now):
                         last = dates.iso(now)
-                        read_at.append(now.astimezone(ET).strftime("%H:%M"))
-                self.assertEqual(read_at, ["13:17", "20:17"], f"{b.ats} UTC-{offset}")
+                        read_at.append(now.strftime("%H:%M"))
+                self.assertEqual(read_at, [f"13:{int(minute):02d}", f"20:{int(minute):02d}"], f"{b.ats} {day}")
 
 
 class ScriptedFetcher(Fetcher):

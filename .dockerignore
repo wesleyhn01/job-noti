@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+secrets/
+state/
+check-report.*
+tests/
+docs/
+data/

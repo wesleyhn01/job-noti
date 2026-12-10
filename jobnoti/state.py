@@ -1,4 +1,4 @@
-"""Run state, kept as one JSON file (on the `state` branch in GitHub Actions).
+"""Run state, kept as one JSON file (state/state.json, a mounted folder on the home server).
 
 {
   "version": 1,

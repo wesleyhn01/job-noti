@@ -1,0 +1,11 @@
+# job-noti schedule (supercronic). Times are in TZ, America/New_York (set in the Dockerfile); the slots
+# themselves live in config.yaml `schedules` (13:00 and 20:00): a run reads the boards that have not
+# been read since the latest slot, so the times below only need to come after each slot.
+# Changes here take effect after `docker compose up -d --build`.
+
+# Read the boards: the first run after the 1 PM and 8 PM slots, then a catch-up an hour later that
+# picks up only what the first one could not finish (a board that failed, or ran out of time).
+5 13,14,20,21 * * * /app/docker/job.sh --scheduled run
+
+# Each person's Discord digest, after the Claude rating task (2:13 PM and 9:13 PM).
+0 15,22 * * * /app/docker/job.sh --scheduled notify-ratings

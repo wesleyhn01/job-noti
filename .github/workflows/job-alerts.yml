@@ -1,41 +1,28 @@
-name: Job alerts
+name: Job alerts (manual tools)
 
+# The scheduled runs (read the boards, notify-ratings) moved to the home server: docker/crontab,
+# docs/self-hosting.md. The state lives there too, so this workflow never runs `run` and never touches
+# the old `state` branch: running both would send every alert twice. What is left are the commands
+# that keep no state, by hand from the Actions tab (GitHub's runners may be blocked by Workday, so
+# `check` and `preview` here can show Workday boards as blocked when the server reads them fine).
 on:
-  # Cron is UTC and Eastern time moves with daylight saving, so each job fires at both candidate hours;
-  # the one that is not due finds nothing to do (about a minute billed). Off the top of the hour:
-  # GitHub delays :00 runs the most. If you edit these, edit the matching line under `env.COMMAND`.
-  schedule:
-    - cron: "17 17,18,0,1 * * *"  # read the boards: ~1:17 PM and ~8:17 PM ET (config.yaml schedules)
-    - cron: "47 19,20,2,3 * * *"  # notify-ratings: ~3 PM and ~10 PM ET, after the Claude rating task (~2:13 / 9:13 PM)
   workflow_dispatch:
     inputs:
       command:
-        description: "run = read boards + deliver + save state · notify-ratings = send each person their new jobs (best scores first) · setup-sheet = create the sheet's tabs · preview = what profiles match now · test-webhook = one sample alert · check = test every board · dry-run = run without delivering"
+        description: "preview = what profiles match now · test-webhook = one sample alert · check = test every board · setup-sheet = create the sheet's tabs"
         type: choice
-        options: [run, notify-ratings, setup-sheet, preview, test-webhook, check, dry-run]
-        default: run
-      all_boards:
-        description: "Fetch every board now, ignoring the twice-daily schedule"
-        type: boolean
-        default: false
-
-# One run at a time: a new run waits for the previous one instead of overlapping it.
-concurrency:
-  group: job-alerts
-  cancel-in-progress: false
+        options: [preview, test-webhook, check, setup-sheet]
+        default: preview
 
 permissions:
-  contents: write # push the state branch
+  contents: read
 
 jobs:
-  alerts:
-    # Set the repository variable RUNNER_LABEL (e.g. "self-hosted") to run on your own machine, whose
-    # IP Workday's Cloudflare does not block the way it blocks GitHub-hosted runners.
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+  tools:
+    runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
-      COMMAND: ${{ github.event.inputs.command || (github.event.schedule == '47 19,20,2,3 * * *' && 'notify-ratings') || 'run' }}
-      ALL_BOARDS: ${{ github.event.inputs.all_boards == 'true' && '--all-boards' || '' }}
+      COMMAND: ${{ github.event.inputs.command }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,64 +33,22 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Check secrets
-        id: secrets
-        env:
-          HAS_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
-          HAS_GOOGLE: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON != '' && vars.JOB_SHEET_ID != '' }}
-        run: |
-          sheet=false; grep -Eq '^delivery:[[:space:]]*sheet' config.yaml && sheet=true
-          need_webhook=false; need_google=false
-          case "$COMMAND" in
-            run)            if $sheet; then need_google=true; else need_webhook=true; fi ;;
-            test-webhook)   need_webhook=true ;;
-            notify-ratings) need_webhook=true; need_google=true ;;
-            setup-sheet)    need_google=true ;;
-          esac
-          ok=true
-          if $need_webhook && [ "$HAS_WEBHOOK" != "true" ]; then
-            echo "::warning::DISCORD_WEBHOOK_URL secret is not set; skipping this run (state untouched)."; ok=false
-          fi
-          if $need_google && [ "$HAS_GOOGLE" != "true" ]; then
-            echo "::warning::GOOGLE_SERVICE_ACCOUNT_JSON secret or JOB_SHEET_ID variable is not set; skipping this run (state untouched)."; ok=false
-          fi
-          echo "ok=$ok" >> "$GITHUB_OUTPUT"
-
       - name: Validate config.yaml, profiles.yaml, companies.yaml
         run: python -m jobnoti validate
 
-      - name: Restore state from the state branch
-        if: steps.secrets.outputs.ok == 'true' && (env.COMMAND == 'run' || env.COMMAND == 'dry-run')
-        run: |
-          mkdir -p state
-          if git fetch --depth=1 origin state 2>/dev/null; then
-            git show FETCH_HEAD:state.json > state/state.json
-            echo "Restored state ($(wc -c < state/state.json) bytes)"
-          else
-            echo "No state branch yet: this run seeds every board silently."
-          fi
-
       - name: Run
-        id: run
-        if: steps.secrets.outputs.ok == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_USER_IDS: ${{ secrets.DISCORD_USER_IDS }}
-          DISCORD_HEALTH_WEBHOOK_URL: ${{ secrets.DISCORD_HEALTH_WEBHOOK_URL }} # optional: health alerts elsewhere
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }} # delivery: sheet
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           JOB_SHEET_ID: ${{ vars.JOB_SHEET_ID }}
-          # A profile with `mention: ['$NAME']` reads the secret NAME: add one line per name, e.g.
-          # DISCORD_USER_IDS_SWE: ${{ secrets.DISCORD_USER_IDS_SWE }}
         run: |
           case "$COMMAND" in
-            run)          python -m jobnoti run $ALL_BOARDS --state state/state.json ;;
-            dry-run)      python -m jobnoti run --dry-run $ALL_BOARDS --state state/state.json ;;
             preview)      python -m jobnoti preview --limit 10 ;;
             test-webhook) python -m jobnoti test-webhook ;;
-            notify-ratings) python -m jobnoti notify-ratings ;;
             setup-sheet)  python -m jobnoti setup-sheet ;;
-            check)   python -m jobnoti check --report check-report.txt --json check-report.json
-                     { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
+            check)        python -m jobnoti check --report check-report.txt --json check-report.json
+                          { echo '```'; cat check-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" ;;
           esac
 
       - name: Upload check report
@@ -113,15 +58,3 @@ jobs:
           name: check-report
           path: check-report.*
           if-no-files-found: ignore
-
-      # The state is a cache, so the branch keeps a single orphan commit (no history growth).
-      # Runs even when sending some alerts failed: the program has already saved what it sent.
-      - name: Save state to the state branch
-        if: always() && env.COMMAND == 'run' && steps.secrets.outputs.ok == 'true' && hashFiles('state/state.json') != ''
-        run: |
-          blob=$(git hash-object -w state/state.json)
-          tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
-          commit=$(git -c user.name="job-noti" -c user.email="job-noti@users.noreply.github.com" \
-            commit-tree "$tree" -m "state $(date -u +%Y-%m-%dT%H:%M:%SZ)")
-          for i in 1 2 3; do git push --force origin "$commit:refs/heads/state" && exit 0; sleep $((i * 5)); done
-          exit 1

@@ -168,6 +168,22 @@ class SheetSinkTest(unittest.TestCase):
         with self.assertRaises(NotifyError):
             SheetClient.from_env({"JOB_SHEET_ID": "x"})
 
+    def test_key_file_path(self):
+        """GOOGLE_SERVICE_ACCOUNT_FILE (a Docker secret) is read when the JSON variable is unset."""
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "key.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"private_key": "SECRET-KEY"}')
+            with self.assertRaises(NotifyError) as e:  # read (then refused as a key), and never leaked
+                SheetClient.from_env({"GOOGLE_SERVICE_ACCOUNT_FILE": path, "JOB_SHEET_ID": "x"})
+            self.assertNotIn("cannot be read", str(e.exception))
+            self.assertNotIn("SECRET", str(e.exception))
+            with self.assertRaises(NotifyError) as e:
+                SheetClient.from_env({"GOOGLE_SERVICE_ACCOUNT_FILE": os.path.join(d, "missing.json"), "JOB_SHEET_ID": "x"})
+            self.assertIn("cannot be read", str(e.exception))
+
     def test_real_service_account_key_builds_credentials(self):
         """google-auth accepts a well-formed key (a throwaway RSA key generated here, never used)."""
         try:
