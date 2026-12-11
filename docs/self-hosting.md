@@ -41,6 +41,11 @@ pct reboot <CTID>
 
 Or use the GUI: the container → **Options → Features → Nesting** (and **keyctl**), then reboot it.
 
+Give the LXC at least **2 cores and 1 GB of RAM** (`pct set <CTID> --cores 2 --memory 1024`, or
+**Resources** in the GUI). `compose.yaml` caps the container at 1.5 CPUs and 768 MB, and
+`config.yaml` reads 6 boards at a time (`workers`) to match; a smaller LXC is maxed out during a run
+(lower both, and `cpus` below the LXC's core count, or Docker refuses to start it).
+
 ## 2. Install Docker Engine (in the LXC)
 
 These steps follow Docker's apt repository instructions for Debian:

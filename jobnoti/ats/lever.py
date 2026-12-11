@@ -36,10 +36,26 @@ def lever_salary(sr):
 class Lever(Fetcher):
     name = "lever"
 
+    @staticmethod
+    def _job(board: str, p: dict, known) -> Job:
+        seen = known is not None and str(p.get("id")) in known  # only new postings need their description
+        cats = p.get("categories") or {}
+        locs = cats.get("allLocations") or ([cats["location"]] if cats.get("location") else [])
+        return Job(
+            id=p["id"],
+            title=(p.get("text") or "").strip(),
+            url=p.get("hostedUrl") or f"https://jobs.lever.co/{board}/{p['id']}",
+            location="; ".join(locs),
+            posted_at=dates.normalize(p.get("createdAt")),
+            description_html=None if seen else lever_content(p),
+            salary=lever_salary(p.get("salaryRange")),
+            workplace=normalize_workplace(p.get("workplaceType")),
+        )
+
     def list_jobs(self, board, cutoff_days=None, known=None):
         # Lever lists postings in no particular order, so every page carries its own ETag: an unchanged
         # page (HTTP 304) holds only postings already seen and is skipped.
-        posts: list[dict] = []
+        jobs: list[Job] = []
         still: list[str] = []  # ids on unchanged pages (remembered with each page's ETag)
         changed, every_page_known = False, True
         for page in range(MAX_PAGES):
@@ -62,28 +78,13 @@ class Lever(Fetcher):
             if not isinstance(data, list):
                 raise FetchError("lever: unexpected response shape")
             changed = True
-            posts.extend(data)
+            # Each page becomes Jobs at once (its raw postings, descriptions and all, are not kept).
+            jobs.extend(self._job(board, p, known) for p in data)
             self.remember_etag(board, part, count=len(data), ids=[str(p["id"]) for p in data if p.get("id")])
             if len(data) < PAGE:
                 break
         if not changed:
             return Listing([], unchanged=True)
-        jobs = []
-        for p in posts:
-            cats = p.get("categories") or {}
-            locs = cats.get("allLocations") or ([cats["location"]] if cats.get("location") else [])
-            jobs.append(
-                Job(
-                    id=p["id"],
-                    title=(p.get("text") or "").strip(),
-                    url=p.get("hostedUrl") or f"https://jobs.lever.co/{board}/{p['id']}",
-                    location="; ".join(locs),
-                    posted_at=dates.normalize(p.get("createdAt")),
-                    description_html=lever_content(p),
-                    salary=lever_salary(p.get("salaryRange")),
-                    workplace=normalize_workplace(p.get("workplaceType")),
-                )
-            )
         # Complete when every page was read or is unchanged with its ids known: ids missing from it have
         # really left the board, so `seen` can forget them in time (it grew without end otherwise).
         return Listing(jobs, complete=every_page_known, still_listed=[i for i in still if i not in {j.id for j in jobs}])

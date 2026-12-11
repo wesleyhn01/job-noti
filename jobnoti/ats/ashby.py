@@ -51,6 +51,7 @@ class Ashby(Fetcher):
                 continue
             locs = [j.get("location")] + [s.get("location") for s in j.get("secondaryLocations") or []]
             loc = join_locs([x for x in locs if x])
+            seen = known is not None and str(j.get("id")) in known  # only new postings need their description
             jobs.append(
                 Job(
                     id=j["id"],
@@ -58,7 +59,7 @@ class Ashby(Fetcher):
                     url=j.get("jobUrl") or f"https://jobs.ashbyhq.com/{board}/{j['id']}",
                     location=loc,
                     posted_at=dates.normalize(j.get("publishedAt")),
-                    description_html=j.get("descriptionHtml") or j.get("descriptionPlain"),
+                    description_html=None if seen else (j.get("descriptionHtml") or j.get("descriptionPlain")),
                     salary=ashby_salary(j.get("compensation")),
                     workplace=normalize_workplace(j.get("workplaceType")) or ("remote" if j.get("isRemote") else None),
                 )

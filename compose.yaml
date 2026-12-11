@@ -18,6 +18,12 @@ services:
     volumes:
       - .:/app/repo:ro                 # code, config and docker/crontab: a git pull needs no build
       - ./state:/app/state             # state.json (what has been seen and sent): back this folder up
+    # Sized for a 2-core, 1 GB LXC: a run never takes the whole box, and if it ever outgrows the memory
+    # Docker stops this container instead of the kernel picking a process in the LXC. A run killed
+    # midway is picked up by the next one (the state is saved every minute during a run).
+    cpus: 1.5
+    mem_limit: 768m
+    memswap_limit: 768m
     logging:
       driver: json-file
       options:

@@ -286,7 +286,9 @@ quick_check_on_github_hosted: false
 digest_times: ["09:00", "12:00", "15:00", "18:00", "21:00"]
 
 # --- Fetching ---------------------------------------------------------------------------------
-workers: 16                 # boards fetched in parallel (shared by every platform not listed below)
+workers: 6                  # boards fetched in parallel (shared by every platform not listed below). Sized for
+                            # the 2-core home server: more threads only spike the CPU (TLS, JSON), as the run's
+                            # length is set by the paced Workday lane
 platform_workers:           # platforms with a lane of their own (they rate-limit hard): boards of a lane
   workday: 2                # are read this many at a time, and never hold up the other platforms
   eightfold: 1

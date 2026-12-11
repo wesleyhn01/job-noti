@@ -160,6 +160,37 @@ class AshbyTest(unittest.TestCase):
         self.assertIsNone(jobs["Network Engineer"].salary)
 
 
+class SeenDescriptionsTest(unittest.TestCase):
+    """Only new postings are matched and sent: descriptions of postings already seen are not kept."""
+
+    def test_lever_keeps_descriptions_of_new_postings_only(self):
+        f, _ = fetchers([("GET", r"api\.lever\.co/v0/postings/spotify\?mode=json&skip=0", (200, fixture_json("lever_spotify.json")))])
+        first, second = f["lever"].list_jobs("spotify").jobs
+        f, _ = fetchers([("GET", r"api\.lever\.co/v0/postings/spotify\?mode=json&skip=0", (200, fixture_json("lever_spotify.json")))])
+        jobs = f["lever"].list_jobs("spotify", known={first.id}).jobs
+        self.assertEqual([j.id for j in jobs], [first.id, second.id])  # every id is still listed
+        self.assertIsNone(jobs[0].description_html)
+        self.assertEqual(jobs[1].description_html, second.description_html)
+        self.assertEqual(jobs[0].salary.text(), "$75.6k–$94.6k/yr")  # the rest of the posting is unchanged
+
+    def test_ashby_keeps_descriptions_of_new_postings_only(self):
+        route = [("GET", r"api\.ashbyhq\.com/posting-api/job-board/cognition", fixture_json("ashby_cognition.json"))]
+        f, _ = fetchers(route)
+        before = f["ashby"].list_jobs("cognition").jobs
+        seen = before[0]
+        f, _ = fetchers(route)
+        after = {j.id: j for j in f["ashby"].list_jobs("cognition", known={seen.id}).jobs}
+        self.assertIsNone(after[seen.id].description_html)
+        self.assertTrue(all(after[j.id].description_html == j.description_html for j in before[1:]))
+
+    def test_drop_seen_descriptions(self):
+        from jobnoti.models import Job, Listing, drop_seen_descriptions
+        listing = Listing([Job(id="a", title="A", url="u", description_html="<p>a</p>"),
+                           Job(id="b", title="B", url="u", description_html="<p>b</p>")])
+        drop_seen_descriptions(listing, {"a"})
+        self.assertEqual([j.description_html for j in listing.jobs], [None, "<p>b</p>"])
+
+
 class SmartRecruitersTest(unittest.TestCase):
     def test_listing_then_detail(self):
         f, _ = fetchers([

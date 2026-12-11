@@ -32,7 +32,7 @@ from .extract import Requirements, SkillMatcher, requirements, salary_from_text
 from .filters import TitleFilter
 from .levels import level_of
 from .http import Blocked, BoardGone, BudgetExhausted, FetchError, Http, PostingGone
-from .models import Fetcher, Job, Listing
+from .models import Fetcher, Job, Listing, drop_seen_descriptions
 from .notify import MAX_EMBEDS, MAX_MESSAGE_CHARS, PLATFORM_NAMES, Notification, NotifyError, pack
 from .places import detect_workplace, split_places
 from .profiles import Posting
@@ -138,6 +138,8 @@ class Runner:
         try:
             kw = {"quick": True} if quick else {}
             res = fetcher.list_jobs(b.board, cutoff_days=self.cfg["max_age_days"], known=known, **kw)
+            if known and isinstance(res, Listing):
+                drop_seen_descriptions(res, known)
             if not quick:
                 with self._blocked_lock:
                     self._blocked_in_a_row[b.ats] = 0

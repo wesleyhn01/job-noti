@@ -57,6 +57,15 @@ class Listing:
     still_listed: list[str] = field(default_factory=list)
 
 
+def drop_seen_descriptions(listing: Listing, known) -> None:
+    """Forget the descriptions a listing carried for postings already seen: only new postings are
+    matched and sent, and on boards like Lever and Ashby every posting's full text comes with the
+    listing (tens of MB on a big board, held while the board is processed)."""
+    for j in listing.jobs:
+        if j.description_html and j.id in known:
+            j.description_html = None
+
+
 UNCHANGED = object()
 
 
