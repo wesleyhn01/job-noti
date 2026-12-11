@@ -190,9 +190,10 @@ class SheetSinkTest(unittest.TestCase):
                 SheetClient.from_env({"GOOGLE_SERVICE_ACCOUNT_FILE": path, "JOB_SHEET_ID": "x"})
             self.assertNotIn("cannot be read", str(e.exception))
             self.assertNotIn("SECRET", str(e.exception))
-            with self.assertRaises(NotifyError) as e:
+            with self.assertRaises(NotifyError) as e:  # compose always sets the path; no file = not configured
                 SheetClient.from_env({"GOOGLE_SERVICE_ACCOUNT_FILE": os.path.join(d, "missing.json"), "JOB_SHEET_ID": "x"})
-            self.assertIn("cannot be read", str(e.exception))
+            self.assertIn("no key file", str(e.exception))
+
 
     def test_real_service_account_key_builds_credentials(self):
         """google-auth accepts a well-formed key (a throwaway RSA key generated here, never used)."""
@@ -660,3 +661,60 @@ class DiscordIdTest(unittest.TestCase):
         cols = [(f["range"]["sheetId"], f["range"]["startColumnIndex"], f["range"]["startRowIndex"]) for f in s.formats]
         self.assertEqual(cols, [(100, 1, 1), (100, 6, 1)])
         self.assertEqual(s.formats[0]["cell"]["userEnteredFormat"]["numberFormat"]["type"], "TEXT")
+
+
+class DiscordOnlyTest(unittest.TestCase):
+    """Running without a Google Sheet: JOBNOTI_DELIVERY=discord, an optional key file, notify-ratings skipping."""
+
+    def setUp(self):
+        import os
+        from unittest import mock
+        self.env = mock.patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        for k in ("JOBNOTI_DELIVERY", "JOB_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_FILE"):
+            os.environ.pop(k, None)
+        self.addCleanup(self.env.stop)
+
+    def test_env_overrides_delivery(self):
+        import os
+        from jobnoti.profiles import ConfigError
+        self.assertEqual(load_config("config.yaml", "profiles.yaml")["delivery"], "sheet")  # as committed
+        os.environ["JOBNOTI_DELIVERY"] = " Discord "
+        cfg = load_config("config.yaml", "profiles.yaml")
+        self.assertEqual(cfg["delivery"], "discord")
+        os.environ["JOBNOTI_DELIVERY"] = "email"
+        with self.assertRaises(ConfigError) as e:
+            load_config("config.yaml", "profiles.yaml")
+        self.assertIn("JOBNOTI_DELIVERY must be discord or sheet", str(e.exception))
+
+    def test_sheet_configured(self):
+        import os
+        import tempfile
+        from jobnoti.sheets import sheet_configured
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "key.json")
+            env = {"JOB_SHEET_ID": "x", "GOOGLE_SERVICE_ACCOUNT_FILE": path}
+            self.assertFalse(sheet_configured(env))           # path set, no file: what compose gives without a key
+            open(path, "w").close()
+            self.assertTrue(sheet_configured(env))
+            self.assertFalse(sheet_configured({**env, "JOB_SHEET_ID": ""}))
+            self.assertTrue(sheet_configured({"JOB_SHEET_ID": "x", "GOOGLE_SERVICE_ACCOUNT_JSON": "{}"}))
+
+    def test_notify_ratings_skips_without_the_sheet(self):
+        import os
+        from unittest import mock
+        import jobnoti.__main__ as cli
+        os.environ["JOBNOTI_DELIVERY"] = "discord"
+        with mock.patch.object(cli.SheetClient, "from_env", side_effect=AssertionError("sheet used")):
+            self.assertEqual(cli.main(["notify-ratings"]), 0)
+
+    def test_run_without_sheet_explains_the_switch(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        import jobnoti.__main__ as cli
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["run", "--state", tempfile.mktemp(suffix=".json")])
+        self.assertEqual(code, 2)
+        self.assertIn("JOBNOTI_DELIVERY=discord", out.getvalue())

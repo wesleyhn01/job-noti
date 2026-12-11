@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# job-noti for a home server: the program plus supercronic (cron for containers) running docker/crontab.
-# Build and run with `docker compose up -d --build` (docs/self-hosting.md).
+# job-noti's runtime for a home server: Python with the dependencies, plus supercronic (cron for
+# containers). The code and config are NOT in the image: compose.yaml mounts this repository at
+# /app/repo (read-only), so a `git pull` takes effect at the next scheduled job without a build.
+# Rebuild only when this file, requirements.txt or docker/*.sh change (`sh update.sh` does it for you).
 
 # supercronic, pinned and checked by sha256 (https://github.com/aptible/supercronic/releases)
 FROM scratch AS supercronic-amd64
@@ -25,21 +27,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/app \
     JOBNOTI_STATE=/app/state/state.json
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends tzdata \
- && rm -rf /var/lib/apt/lists/* \
+# The python image already ships the time zone database; apt runs only if it ever stops doing so.
+RUN { [ -f /usr/share/zoneinfo/America/New_York ] || { apt-get update \
+        && apt-get install -y --no-install-recommends tzdata && rm -rf /var/lib/apt/lists/*; }; } \
  && useradd --system --uid 10001 --user-group --home-dir /app --no-create-home --shell /usr/sbin/nologin app
 
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY --from=supercronic --chmod=0755 /supercronic /usr/local/bin/supercronic
-COPY jobnoti/ jobnoti/
-COPY config.yaml profiles.yaml companies.yaml ./
-COPY --chmod=0755 docker/ docker/
-RUN mkdir -p state && chown app:app state
+COPY --chmod=0755 docker/entrypoint.sh docker/job.sh /app/docker/
+RUN mkdir -p /app/state /app/repo && chown app:app /app/state
 
+WORKDIR /app/repo
 # Starts as root only to make the mounted state folder writable, then runs everything as `app`.
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
 CMD ["cron"]

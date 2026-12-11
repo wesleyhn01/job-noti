@@ -1,5 +1,6 @@
 # job-noti on a home server. Setup, releases and backups: docs/self-hosting.md
-#   docker compose up -d --build                     start (or update after `git pull`)
+#   sh update.sh                                     update to the latest push (builds only when needed)
+#   docker compose up -d                             start
 #   docker compose logs -f                           follow the scheduled jobs
 #   docker compose run --rm jobnoti test-webhook     any other command: validate, preview, check, ...
 name: job-noti
@@ -12,17 +13,13 @@ services:
     init: true
     env_file: .env                     # secrets: copy .env.example to .env (chmod 600)
     environment:
-      GOOGLE_SERVICE_ACCOUNT_FILE: /run/secrets/google_service_account
-    secrets:
-      - google_service_account
+      # Optional: only for delivery: sheet. No file there = no Google Sheet (JOBNOTI_DELIVERY=discord).
+      GOOGLE_SERVICE_ACCOUNT_FILE: /app/repo/secrets/google-service-account.json
     volumes:
+      - .:/app/repo:ro                 # code, config and docker/crontab: a git pull needs no build
       - ./state:/app/state             # state.json (what has been seen and sent): back this folder up
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
-
-secrets:
-  google_service_account:
-    file: ./secrets/google-service-account.json   # the service account's key file (owner 10001, mode 600)

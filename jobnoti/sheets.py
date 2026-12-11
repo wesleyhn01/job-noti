@@ -10,6 +10,7 @@ Claude rating task writes only N-S. See README, "Jobs sheet and resume ratings".
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import timedelta
 from urllib.parse import quote
@@ -35,6 +36,14 @@ RESUMES_HEADERS = ["name", "discord_user_id", "profiles", "resume_url", "active"
                    "discord_thread_id", "summary", "summary_updated"]
 SETTINGS_HEADERS = ["setting", "value"]
 TABS = {JOBS_TAB: JOBS_HEADERS, RESUMES_TAB: RESUMES_HEADERS, SETTINGS_TAB: SETTINGS_HEADERS}
+
+
+def sheet_configured(environ) -> bool:
+    """A sheet id and a key (GOOGLE_SERVICE_ACCOUNT_JSON, or an existing GOOGLE_SERVICE_ACCOUNT_FILE) are set."""
+    if not (environ.get("JOB_SHEET_ID") or "").strip():
+        return False
+    path = (environ.get("GOOGLE_SERVICE_ACCOUNT_FILE") or "").strip()
+    return bool((environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip() or (path and os.path.exists(path)))
 
 
 def col_letter(index: int) -> str:
@@ -95,14 +104,15 @@ class SheetClient:
         raw = (environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
         sheet_id = (environ.get("JOB_SHEET_ID") or "").strip()
         path = (environ.get("GOOGLE_SERVICE_ACCOUNT_FILE") or "").strip()
-        if not raw and path:
+        if not raw and path and os.path.exists(path):  # compose always sets the path; the file is optional
             try:
                 with open(path, encoding="utf-8") as f:
                     raw = f.read().strip()
             except OSError as e:
                 raise NotifyError(f"GOOGLE_SERVICE_ACCOUNT_FILE cannot be read ({type(e).__name__}: {path})") from None
         if not raw:
-            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON (or GOOGLE_SERVICE_ACCOUNT_FILE) is not set")
+            raise NotifyError("GOOGLE_SERVICE_ACCOUNT_JSON is not set, and no key file at GOOGLE_SERVICE_ACCOUNT_FILE"
+                              + (f" ({path})" if path else ""))
         try:
             info = json.loads(raw)
         except ValueError:

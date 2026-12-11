@@ -2,6 +2,8 @@
 
 job-noti runs as one Docker container on the home server. Inside it, supercronic runs
 [`docker/crontab`](../docker/crontab), and the state is a plain file in `./state/` next to `compose.yaml`.
+The image holds only the runtime (Python, its packages, supercronic). The code and config are this
+repository, mounted read-only, so a `git pull` takes effect at the next scheduled job without a build.
 GitHub only hosts the code: the old scheduled workflow and its `state` branch are retired, and
 [`job-alerts.yml`](../.github/workflows/job-alerts.yml) is now manual-only (preview, test-webhook,
 check, setup-sheet).
@@ -12,15 +14,17 @@ Running from home also removes the Actions minute limit and GitHub's 10-40 minut
 ```
 Proxmox host
 └─ Debian LXC (nesting on)                      ← you reach it over Tailscale (SSH)
-   └─ /opt/job-noti   (git clone; update with git pull)
-      ├─ .env                       secrets (Discord webhooks, sheet id, health ping)
-      ├─ secrets/google-service-account.json
+   └─ /opt/job-noti   (git clone; update with `sh update.sh`)
+      ├─ .env                       secrets and JOBNOTI_DELIVERY (discord or sheet)
+      ├─ secrets/google-service-account.json   (delivery: sheet only)
       ├─ state/state.json           what has been seen and sent (back this up)
-      └─ container job-noti-jobnoti-1  (restart: unless-stopped)
+      └─ container job-noti-jobnoti-1  (restart: unless-stopped; this folder mounted at /app/repo, read-only)
            supercronic, America/New_York:
-             13:05 14:05 20:05 21:05   validate + run            → Jobs sheet (+ health alert)
-             15:00 22:00               validate + notify-ratings → each person's Discord digest
-Claude rating task (cloud, 2:13 PM / 9:13 PM) scores the sheet's new rows: unchanged.
+             13:05 14:05 20:05 21:05   validate + run  → discord: a card per posting
+                                                       → sheet: rows of the Jobs sheet (+ health alert)
+             15:00 22:00               validate + notify-ratings → sheet: each person's digest
+                                                                 (discord: does nothing)
+With delivery: sheet, the Claude rating task (cloud, 2:13 PM / 9:13 PM) scores the sheet's new rows.
 ```
 
 Commands below run as root in the LXC (prefix `sudo` otherwise).
@@ -92,14 +96,21 @@ cd /opt/job-noti
 ```bash
 cp .env.example .env
 chmod 600 .env
-nano .env        # DISCORD_WEBHOOK_URL, DISCORD_USER_IDS, JOB_SHEET_ID, optional ones
+nano .env        # DISCORD_WEBHOOK_URL, DISCORD_USER_IDS, JOBNOTI_DELIVERY, optional ones
 ```
 
 These are the values that were GitHub secrets and variables. GitHub never shows a secret again, so
 take them from where you got them: the Discord webhook URL from the channel's Integrations page, and
-the sheet id from the sheet's URL.
+the sheet id from the sheet's URL. Keep `.env` at mode 600 and owned by root: the repository is
+mounted into the container, and this keeps the container's user from reading the file (it gets the
+values as environment variables instead).
 
-**The Google service account key** is the JSON key file that was pasted into the
+**Without a Google Sheet:** `JOBNOTI_DELIVERY=discord` (the default in `.env.example`) sends a card per
+new posting straight to `DISCORD_WEBHOOK_URL`. It needs no `JOB_SHEET_ID` and no key file, and
+`notify-ratings` then does nothing. To switch to the sheet later, set `JOBNOTI_DELIVERY=sheet`, add the
+key below, then run `docker compose up -d` so the container picks up the change.
+
+**The Google service account key** (delivery: sheet only) is the JSON key file that was pasted into the
 `GOOGLE_SERVICE_ACCOUNT_JSON` secret. If you no longer have it, make a new one: Google Cloud
 Console → IAM → Service accounts → the account → **Keys → Add key → JSON**. Then delete the old key.
 Copy it over Tailscale from your PC:
@@ -109,11 +120,11 @@ Copy it over Tailscale from your PC:
 scp key.json root@<lxc-tailscale-name>:/opt/job-noti/secrets/google-service-account.json
 ```
 
-Then, in the LXC, make it readable only by the container's user (uid 10001):
+Then, in the LXC, make the folder and the key readable only by the container's user (uid 10001):
 
 ```bash
-mkdir -p /opt/job-noti/secrets && chmod 700 /opt/job-noti/secrets
-chown 10001:10001 /opt/job-noti/secrets/google-service-account.json
+chown -R 10001:10001 /opt/job-noti/secrets
+chmod 700 /opt/job-noti/secrets
 chmod 600 /opt/job-noti/secrets/google-service-account.json
 ```
 
@@ -134,6 +145,9 @@ Without a `state` branch, the first run seeds every board silently: it records w
 and announces nothing.
 
 ## 6. Build, test, start
+
+The image is built once. After that, a rebuild is needed only when the `Dockerfile`, `requirements.txt`
+or `docker/*.sh` change, and `sh update.sh` notices when they do.
 
 ```bash
 cd /opt/job-noti
@@ -156,15 +170,22 @@ docker compose run --rm jobnoti run --all-boards
 
 ## Releases (updating)
 
-You edit and push from your PC (code, `profiles.yaml`, `config.yaml`, `companies.yaml`,
-`docker/crontab`: all of them are built into the image). Then on the server:
+You edit and push from your PC. Then, on the server:
 
 ```bash
-cd /opt/job-noti && git pull && docker compose up -d --build
+cd /opt/job-noti && sh update.sh
 ```
 
-The container is recreated with the new image, and `state/` is kept. A scheduled run in progress at
-that moment is stopped. It resumes from its last checkpoint on the next run, so nothing is lost.
+[`update.sh`](../update.sh) pulls, then looks at which files changed:
+
+| Changed | What happens |
+|---|---|
+| Code, `profiles.yaml`, `config.yaml`, `companies.yaml` (almost every update) | Nothing more: the next scheduled job runs the new code |
+| `docker/crontab`, `compose.yaml` | The container is restarted (seconds) |
+| `Dockerfile`, `requirements.txt`, `docker/*.sh` | The image is rebuilt, then the container restarted |
+
+Before a restart it waits for a run in progress to finish. At the end it runs `validate`. `state/`
+is always kept.
 
 To roll back:
 
@@ -173,7 +194,19 @@ git log --oneline -5
 git checkout <good-sha> && docker compose up -d --build
 ```
 
-Afterwards, `git switch -` returns to the branch, and `git pull` works again.
+The next scheduled job uses the checked-out code. Afterwards, `git switch -` returns to the branch,
+and `sh update.sh` works again.
+
+**If a build is slow** (the first one took about 20 minutes here), check Docker's storage driver:
+
+```bash
+docker info --format '{{.Driver}}'
+```
+
+`overlay2` is normal. `vfs` means Docker could not use overlayfs inside the LXC, which happens on
+ZFS-backed containers before ZFS 2.2 (Proxmox 8.1 and later have 2.2). It then copies the whole
+filesystem for every layer: slow, and heavy on disk. Once the image is built this barely matters,
+since updates rarely build.
 
 ## Running it
 
@@ -182,6 +215,7 @@ Afterwards, `git switch -` returns to the branch, and `git pull` works again.
 | Follow the jobs | `docker compose logs -f --tail 200` |
 | Is it up, what's scheduled | `docker compose ps` · `docker compose logs \| head` |
 | Any command by hand | `docker compose run --rm jobnoti <validate\|preview\|test-webhook\|check\|setup-sheet\|notify-ratings>` |
+| Which delivery is on | `docker compose run --rm jobnoti validate` (the "Delivery:" line) |
 | A read by hand | `docker compose run --rm jobnoti run` (refused while the scheduled one runs; both write state) |
 | Board report | `docker compose run --rm jobnoti check --report /app/state/check-report.txt`, then read `state/check-report.txt` |
 | Stop / start | `docker compose stop` · `docker compose up -d` |

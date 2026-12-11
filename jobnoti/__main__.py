@@ -28,7 +28,7 @@ from .csv2yaml import generate
 from .notify import DiscordWebhook, Notification, NotifyError, payload
 from .profiles import ConfigError
 from .ratings import notify_ratings, rating_health, recap_due, send_recaps
-from .sheets import RESUMES_TAB, TABS, SheetClient, SheetSink, archive_old_rows
+from .sheets import RESUMES_TAB, TABS, SheetClient, SheetSink, archive_old_rows, sheet_configured
 from .runner import Runner, make_http
 from .schedule import last_slot, next_slot, parse_times
 from .state import State
@@ -155,7 +155,12 @@ def cmd_validate(args) -> int:
     cfg, boards = _load(args)
     log(f"config.yaml: {len(cfg['categories'])} categories ({', '.join(cfg['categories'])}), {len(cfg['skills'])} skills")
     log(f"companies.yaml: {len(boards)} boards")
-    log(f"Delivery: {cfg['delivery']}" + (" (rows of the jobs sheet; notify-ratings pings on Discord)" if cfg["delivery"] == "sheet" else ""))
+    log(f"Delivery: {cfg['delivery']}" + (" (from JOBNOTI_DELIVERY)" if cfg.get("delivery_from_env") else "")
+        + (" (rows of the jobs sheet; notify-ratings pings on Discord)" if cfg["delivery"] == "sheet"
+           else " (a Discord card per posting; no Google Sheet needed)"))
+    if cfg["delivery"] == "sheet" and not sheet_configured(os.environ):
+        log("  Google Sheet not configured (JOB_SHEET_ID and the key): `run` will refuse to start. "
+            "JOBNOTI_DELIVERY=discord sends Discord cards without it.")
     log(f"profiles.yaml: {len(cfg['profiles'])} profile(s), all posting to the same webhook:")
     for p in cfg["profiles"]:
         log("  - " + p.describe(list(cfg["categories"])))
@@ -183,7 +188,8 @@ def cmd_run(args) -> int:
         try:
             notifier, hook = _notifier(cfg, state)
         except NotifyError as e:
-            log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out.")
+            log(f"{e}: nothing fetched, state untouched. Use --dry-run or `preview` to try it out."
+                + (" To send Discord cards without the sheet, set JOBNOTI_DELIVERY=discord." if cfg["delivery"] == "sheet" else ""))
             return 2
     runner = Runner(cfg, boards, state, log=log, checkpoint=None if args.dry_run else (lambda: state.save(args.state)))
     sent = runner.run(dry_run=args.dry_run, notifier=notifier, ignore_schedule=args.all_boards)
@@ -222,7 +228,7 @@ def _stats_client(notifier) -> SheetClient | None:
     """The sheet client for the Stats tab: the jobs sheet's, else one from the environment, else None."""
     if isinstance(notifier, SheetSink):
         return notifier.client
-    if os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") and os.environ.get("JOB_SHEET_ID"):
+    if sheet_configured(os.environ):
         try:
             return SheetClient.from_env(os.environ)
         except NotifyError:
@@ -286,6 +292,10 @@ def cmd_setup_sheet(args) -> int:
 
 def cmd_notify_ratings(args) -> int:
     cfg = load_config(args.config, args.profiles)
+    if cfg["delivery"] != "sheet":
+        # The digest reads the ratings of the jobs sheet; with delivery: discord the cards already went out.
+        log(f"delivery is {cfg['delivery']}: no digest to send (jobs go out as Discord cards when found)")
+        return 0
     now = dates.utcnow()
     state = State.load(args.state) if args.state else None
     digest = True

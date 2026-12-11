@@ -111,6 +111,12 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
                 hint = difflib.get_close_matches(str(key), DEFAULTS, n=1)
                 raise ConfigError(f"config.yaml: unknown setting '{key}'" + (f" (did you mean '{hint[0]}'?)" if hint else ""))
         cfg.update(data)
+    # JOBNOTI_DELIVERY (e.g. in the server's .env) overrides `delivery` without a commit: discord sends
+    # the cards straight to the webhook and needs no Google Sheet.
+    env_delivery = os.environ.get("JOBNOTI_DELIVERY", "").strip().lower()
+    if env_delivery:
+        cfg["delivery"] = env_delivery
+        cfg["delivery_from_env"] = True
     if not cfg["categories"]:
         raise ConfigError("config.yaml: `categories` is empty: define at least one title category")
     for name, pats in cfg["categories"].items():
@@ -137,7 +143,8 @@ def load_config(path: str = "config.yaml", profiles_path: str | None = "profiles
     except (ValueError, TypeError, AttributeError):
         raise ConfigError('config.yaml: digest_times needs times like ["09:00", "15:00"]') from None
     if cfg["delivery"] not in ("discord", "sheet"):
-        raise ConfigError(f"config.yaml: delivery must be discord or sheet, got {cfg['delivery']!r}")
+        where = "JOBNOTI_DELIVERY" if cfg.get("delivery_from_env") else "config.yaml: delivery"
+        raise ConfigError(f"{where} must be discord or sheet, got {cfg['delivery']!r}")
     for key in ("strong_match_score", "top_matches", "rating_wait_hours", "notify_lookback_days", "notify_list_max"):
         try:
             if float(cfg[key]) < 0:
